@@ -1,0 +1,35 @@
+{
+  "dataSources" : [
+    {
+      "endpoint" : "mcp://maps/search?q=Burger%20King%20near%20me",
+      "id" : "places",
+      "kind" : "mcp",
+      "refreshSeconds" : 1800
+    }
+  ],
+  "description" : "A map-like places widget showing how an agent could design a richer local desktop surface.",
+  "enabled" : false,
+  "entry" : "index.html",
+  "id" : "nearby-places",
+  "name" : "Nearby Burger Kings",
+  "permissions" : [
+    {
+      "id" : "location.approximate",
+      "reason" : "Find nearby restaurants without storing exact location."
+    },
+    {
+      "id" : "network.maps",
+      "reason" : "Fetch place search results and map tiles."
+    }
+  ],
+  "position" : {
+    "x" : 600,
+    "y" : 520
+  },
+  "refreshSeconds" : 1800,
+  "size" : {
+    "height" : 300,
+    "width" : 400
+  },
+  "version" : "0.1.0"
+}
