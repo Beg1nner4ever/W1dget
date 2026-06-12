@@ -55,9 +55,20 @@ New capabilities break the direct-publish lane and ask the user for consent.
 
 ## Repository Status
 
-This repository is at the product-foundation stage.
+This repository is at the product-runtime vertical slice stage.
 
-The original technical spike is archived in `Old Poc/`. New development starts from the root package and specification.
+The original technical spike is archived in `Old Poc/`. Current development happens from the root package.
+
+Implemented locally:
+
+- productized `.w1dget` bundle store
+- persisted widget runtime state
+- WebKit desktop panels
+- direct-publish trust logic
+- local MCP HTTP server
+- Claude Code, Codex, and Cursor setup actions
+- launch-at-login foundation
+- local package/sign/notary script
 
 ## Quick Links
 

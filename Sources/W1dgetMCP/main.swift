@@ -3,7 +3,7 @@ import W1dgetCore
 
 @main
 struct W1dgetMCP {
-    static func main() {
+    static func main() throws {
         let arguments = Set(CommandLine.arguments.dropFirst())
 
         if arguments.contains("--help") || arguments.contains("-h") {
@@ -29,6 +29,13 @@ struct W1dgetMCP {
             return
         }
 
-        print("w1dget-mcp foundation placeholder. Run with --help for planned commands.")
+        let paths = try W1dgetPaths()
+        let store = WidgetStore(paths: paths)
+        let trustPolicyStore = TrustPolicyStore(rootDirectory: paths.rootDirectory)
+        let server = LocalMCPServer(store: store, trustPolicyStore: trustPolicyStore)
+        try server.start()
+
+        print("w1dget-mcp listening at http://127.0.0.1:47631/mcp")
+        RunLoop.main.run()
     }
 }

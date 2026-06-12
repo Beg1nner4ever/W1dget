@@ -15,7 +15,10 @@ let package = Package(
         .target(name: "W1dgetCore"),
         .executableTarget(
             name: "W1dget",
-            dependencies: ["W1dgetCore"]
+            dependencies: ["W1dgetCore"],
+            resources: [
+                .copy("Resources/ExampleWidgets")
+            ]
         ),
         .executableTarget(
             name: "W1dgetMCP",

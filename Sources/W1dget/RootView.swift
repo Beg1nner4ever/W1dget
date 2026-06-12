@@ -24,6 +24,12 @@ struct RootView: View {
                 } label: {
                     Label("Widgets", systemImage: "rectangle.3.group")
                 }
+
+                NavigationLink {
+                    RuntimeView()
+                } label: {
+                    Label("Runtime", systemImage: "power")
+                }
             }
             .navigationTitle("W1dget")
             .navigationSplitViewColumnWidth(240)
@@ -46,8 +52,16 @@ struct ConnectAgentView: View {
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 16) {
                     ForEach(model.integrations) { integration in
-                        AgentCard(integration: integration)
+                        AgentCard(integration: integration) {
+                            model.configureAgent(integration)
+                        }
                     }
+                }
+
+                if let error = model.lastError {
+                    Text(error)
+                        .foregroundStyle(error.localizedCaseInsensitiveContains("configured") ? .green : .orange)
+                        .textSelection(.enabled)
                 }
             }
             .padding(28)
@@ -101,23 +115,93 @@ struct WidgetGalleryView: View {
             VStack(alignment: .leading, spacing: 24) {
                 header(
                     title: "Widget drafts",
-                    subtitle: "This is where agent-created widgets will be reviewed, published, hidden, and repaired."
+                    subtitle: "Review, direct-publish, hide, reload, and reveal agent-created widget bundles."
                 )
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], spacing: 16) {
-                    ForEach(model.drafts) { draft in
-                        DraftCard(draft: draft, requiresApproval: model.trustPolicy.requiresApproval(for: draft.requestedPermissions))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16)], spacing: 16) {
+                    ForEach(model.widgets) { record in
+                        WidgetCard(
+                            record: record,
+                            isActive: model.activeWidgetIDs.contains(record.id),
+                            requiresApproval: model.trustPolicy.requiresApproval(for: record.manifest.requestedPermissionKinds),
+                            publish: { model.publish(record) },
+                            approveAndPublish: { model.approveAndPublish(record) },
+                            hide: { model.hide(record) },
+                            reload: { model.reload(record) },
+                            reveal: { model.reveal(record) }
+                        )
                     }
+                }
+
+                if model.widgets.isEmpty {
+                    ContentUnavailableView(
+                        "No Widgets",
+                        systemImage: "rectangle.dashed",
+                        description: Text("Create a .w1dget bundle or ask an agent to create one through MCP.")
+                    )
+                }
+
+                if let error = model.lastError {
+                    Text(error)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
                 }
             }
             .padding(28)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .toolbar {
+            Button {
+                model.refresh(syncPanels: true)
+            } label: {
+                Label("Reload", systemImage: "arrow.clockwise")
+            }
+
+            Button {
+                model.openWidgetsFolder()
+            } label: {
+                Label("Open Widgets Folder", systemImage: "folder")
+            }
+        }
+    }
+}
+
+struct RuntimeView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("Lifecycle") {
+                LabeledContent("Launch at login", value: model.runtimeSettings.launchAtLoginStatus)
+                Button("Enable launch at login") {
+                    model.runtimeSettings.setLaunchAtLogin(true)
+                }
+                Button("Disable launch at login") {
+                    model.runtimeSettings.setLaunchAtLogin(false)
+                }
+            }
+
+            Section("Local Runtime") {
+                LabeledContent("Widgets folder", value: model.paths.widgetsDirectory.path)
+                LabeledContent("MCP endpoint", value: "http://127.0.0.1:47631/mcp")
+            }
+
+            if let error = model.runtimeSettings.lastError {
+                Section("Status") {
+                    Text(error)
+                        .foregroundStyle(.orange)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Runtime")
     }
 }
 
 private struct AgentCard: View {
     let integration: AgentIntegration
+    let configure: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -139,6 +223,11 @@ private struct AgentCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            Button(integration.id == .manual ? "Show Endpoint" : "Configure") {
+                configure()
+            }
+            .buttonStyle(.borderedProminent)
         }
         .padding(16)
         .background(Color(nsColor: .controlBackgroundColor))
@@ -146,32 +235,53 @@ private struct AgentCard: View {
     }
 }
 
-private struct DraftCard: View {
-    let draft: WidgetDraft
+private struct WidgetCard: View {
+    let record: WidgetRecord
+    let isActive: Bool
     let requiresApproval: Bool
+    let publish: () -> Void
+    let approveAndPublish: () -> Void
+    let hide: () -> Void
+    let reload: () -> Void
+    let reveal: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(draft.name)
+                Text(record.manifest.name)
                     .font(.headline)
                 Spacer()
-                Text(requiresApproval ? "Review" : "Direct")
+                Text(isActive ? "Live" : (requiresApproval ? "Review" : "Direct"))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(requiresApproval ? .orange : .green)
+                    .foregroundStyle(isActive ? .green : (requiresApproval ? .orange : .secondary))
             }
 
-            Text(draft.summary)
+            Text(record.manifest.summary.isEmpty ? "Agent-created desktop widget." : record.manifest.summary)
                 .foregroundStyle(.secondary)
 
-            if draft.requestedPermissions.isEmpty {
+            if record.manifest.requestedPermissions.isEmpty {
                 Text("No permissions requested")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text(draft.requestedPermissions.map(\.rawValue).sorted().joined(separator: ", "))
+                Text(record.manifest.requestedPermissions.map { $0.id.rawValue }.sorted().joined(separator: ", "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            HStack {
+                Button(requiresApproval ? "Publish" : "Direct Publish", action: publish)
+                    .buttonStyle(.borderedProminent)
+                if requiresApproval {
+                    Button("Approve", action: approveAndPublish)
+                        .buttonStyle(.bordered)
+                }
+                Button("Hide", action: hide)
+                    .buttonStyle(.bordered)
+                Button("Reload", action: reload)
+                    .buttonStyle(.bordered)
+                Button("Reveal", action: reveal)
+                    .buttonStyle(.bordered)
             }
         }
         .padding(16)
