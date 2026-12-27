@@ -217,7 +217,7 @@ struct PermissionsSettingsView: View {
                     }
                 }
             } header: { Text("Commands that may run on your Mac") } footer: {
-                Text("They run with your own permissions, also while W1dget is closed.").foregroundStyle(.secondary)
+                if !permissions.isEmpty { Text("They run with your own permissions, also while W1dget is closed.").foregroundStyle(.secondary) }
             }
         }
         .formStyle(.grouped)
