@@ -35,14 +35,14 @@ public struct SpecStore: Sendable {
     private var specsDir: URL { root.appendingPathComponent("specs", isDirectory: true) }
     private var cacheDir: URL { root.appendingPathComponent("cache", isDirectory: true) }
 
-    private static let encoder: JSONEncoder = {
+    static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         e.dateEncodingStrategy = .iso8601
         return e
     }()
 
-    private static let decoder: JSONDecoder = {
+    static let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
         return d
@@ -81,7 +81,13 @@ public struct SpecStore: Sendable {
         try? FileManager.default.removeItem(at: specURL(id))
         removeCachedData(for: id)
         try? FileManager.default.removeItem(at: versionsDir(id))
+        try? FileManager.default.removeItem(at: scriptStoreDirectory(id))
         deleteState(id)
+    }
+
+    /// What a widget's scripts keep with `store.set`.
+    func scriptStoreDirectory(_ id: UUID) -> URL {
+        root.appendingPathComponent("store", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
     /// Removes the data cache and command output kept under `id` (a widget or a variant).

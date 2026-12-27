@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import Observation
+import UniformTypeIdentifiers
 import W1dgetKit
 import WidgetKit
 
@@ -10,20 +11,48 @@ import WidgetKit
 final class AppModel {
     let store = SpecStore()
     let service: ServiceManager
+    let maker: WidgetMaker
     private let approvals = CommandApprovals()
     /// Draws scripts. It has no command runner: commands only ever run in the service.
     private let resolver = DataResolver()
 
     private(set) var documents: [WidgetDocument] = []
+    /// What the window shows.
+    enum Place: Hashable { case widgets, gallery, widget(UUID) }
+    var place = Place.widgets {
+        didSet {
+            guard place != oldValue else { return }
+            previewVersion = nil
+            variantID = nil
+        }
+    }
     var selection: UUID? {
-        didSet { if selection != oldValue { previewVersion = nil; variantID = nil } }
+        get { if case .widget(let id) = place { id } else { nil } }
+        set { place = newValue.map(Place.widget) ?? .widgets }
     }
     /// The variant shown in the detail view.
     var variantID: UUID?
     /// An earlier version being looked at.
     var previewVersion: WidgetVersion?
     var showsConnect = false
+    var search = ""
+    /// Set to put the cursor in the composer.
+    var wantsComposer = false
+    /// A first request, waiting for the user to agree to use their agent for it.
+    var pendingRequest: PendingRequest?
+    struct PendingRequest: Identifiable {
+        let id = UUID()
+        let text: String, widget: UUID?, sent: () -> Void
+    }
+    private(set) var favorites = Set((UserDefaults.standard.stringArray(forKey: "favorites") ?? []).compactMap(UUID.init))
     var pendingDeletion: WidgetDocument?
+    var pendingRename: WidgetDocument?
+    /// The widget whose "put it on your desktop" steps are showing.
+    var placing: WidgetDocument?
+    /// The widget whose earlier versions are showing.
+    var history: WidgetDocument?
+    /// Widgets from files, which do nothing until the user adds them.
+    var imports: [WidgetImport] = []
     var errorMessage: String?
     /// Bumped when data, state or approvals change, so views redraw from the store.
     private(set) var revision = 0
@@ -40,12 +69,14 @@ final class AppModel {
         store.prepareDirectories()
         settings = store.loadSettings()
         service = ServiceManager(store: store)
+        maker = WidgetMaker(store: store)
         documents = store.list()
         watchers = [
             DirectoryWatcher(store.specsDirectory) { [weak self] in self?.reload() },
             DirectoryWatcher(store.cacheDirectory, coalesce: 0.2) { [weak self] in self?.dataChanged() },
             DirectoryWatcher(store.root, coalesce: 0.2) { [weak self] in self?.service.refresh() },
         ].compactMap { $0 }
+        maker.onEnd = { [weak self] in self?.ended($0) ?? nil }
     }
 
     /// Called once the window is up. SwiftUI creates the model in the middle of its first update,
@@ -55,6 +86,7 @@ final class AppModel {
         started = true
         service.startIfNeeded()
         checkExtension()
+        Task { await maker.locateAgents() }
     }
 
     var selected: WidgetDocument? { documents.first { $0.id == selection } }
@@ -62,6 +94,106 @@ final class AppModel {
     func reload() {
         documents = store.list()
         if let selection, !documents.contains(where: { $0.id == selection }) { self.selection = nil }
+    }
+
+    // MARK: Asking
+
+    /// Has the user's agent make a widget, or change one. `sent` runs once the request is on its way.
+    func ask(_ text: String, changing widget: UUID? = nil, sent: @escaping () -> Void) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let agent = maker.agent else { showsConnect = true; return }
+        service.refresh()
+        guard service.state == .running, settings.mcpEnabled, service.status?.mcp == .listening(port: settings.mcpPort) else {
+            errorMessage = service.state == .starting ? "W1dget is still starting. Try again in a few seconds."
+                : "Making widgets needs W1dget's background service, with agents allowed. Turn them on in Settings."
+            return
+        }
+        guard hasAgreed(to: agent) else {
+            pendingRequest = PendingRequest(text: text, widget: widget, sent: sent)
+            return
+        }
+        maker.make(text, changing: widget.flatMap(store.load), endpoint: endpoint)
+        sent()
+    }
+
+    func confirmRequest(_ request: PendingRequest) {
+        if let agent = maker.agent { UserDefaults.standard.set(true, forKey: Self.agreement(agent)) }
+        pendingRequest = nil
+        ask(request.text, changing: request.widget, sent: request.sent)
+    }
+
+    static func agreement(_ agent: LocalAgent) -> String { "agreedTo.\(agent.rawValue)" }
+    func hasAgreed(to agent: LocalAgent) -> Bool { UserDefaults.standard.bool(forKey: Self.agreement(agent)) }
+
+    func retry(_ job: WidgetMaker.Job) {
+        ask(job.request, changing: job.isChange ? job.widget : nil) { [maker] in maker.dismiss(job.id) }
+    }
+
+    private func ended(_ job: WidgetMaker.Job) -> JobUndo? {
+        // Stopping leaves everything as it was, and so does a change that failed halfway. A new
+        // widget that was nearly there when its agent gave up is worth keeping.
+        let undo = job.state == .stopped || (job.state != .done && job.isChange) ? putBack(job, note: "Undid an unfinished change") : nil
+        reload()
+        guard job.state == .done, !NSApp.isActive else { return undo }
+        let name = documents.first { $0.id == job.widget }?.spec.name ?? "Your widget"
+        WidgetNotifier.post(title: job.isChange ? "\(name) is updated" : "\(name) is ready", body: job.reply)
+        return undo
+    }
+
+    func undo(_ job: WidgetMaker.Job) {
+        if putBack(job, note: "Undid a change") == .changedSince {
+            errorMessage = "This widget has been changed again since, so it was left as it is. Its earlier versions are still there to go back to."
+        }
+        maker.dismiss(job.id)
+    }
+
+    @discardableResult
+    private func putBack(_ job: WidgetMaker.Job, note: String) -> JobUndo? {
+        let made = store.job(job.id)?.after
+        var result: JobUndo?
+        attempt("Couldn't put the widget back.") { result = try store.undoJob(job.id, note: note) }
+        guard result == .undone, let made else { return result }
+        store.load(made.id)?.instances.forEach { fetch($0.id) }
+        revokeUnused(in: made.spec)
+        return result
+    }
+
+    /// The app is about to close with agents still at work.
+    func quit() { for job in maker.stopAll() { putBack(job, note: "Stopped a change") } }
+
+    /// Takes a search that found nothing to the composer.
+    func askInstead() {
+        UserDefaults.standard.set(search, forKey: "draft")
+        search = ""
+        place = .widgets
+        wantsComposer = true
+    }
+
+    // MARK: Favorites
+
+    func isFavorite(_ doc: WidgetDocument) -> Bool { favorites.contains(doc.id) }
+
+    func toggleFavorite(_ doc: WidgetDocument) {
+        if favorites.remove(doc.id) == nil { favorites.insert(doc.id) }
+        UserDefaults.standard.set(favorites.map(\.uuidString), forKey: "favorites")
+    }
+
+    // MARK: Gallery
+
+    @ObservationIgnored private var previews: [String: ScriptEngine.Output] = [:]
+
+    /// A ready-made widget with live data, fetched once each time the app runs. Ones that read the
+    /// Mac show sample values, because nothing runs before the user has allowed it.
+    func preview(_ item: GalleryItem) async -> ScriptEngine.Output {
+        if let done = previews[item.id] { return done }
+        var spec = item.spec
+        spec.dataSources.removeAll(where: \.isCommand)
+        var context = await resolver.resolve(spec)
+        for (id, value) in item.sample { context.values[id] = value }
+        let output = await resolver.render(item.spec, context: context)
+        // Without a connection, try again next time.
+        if context.errors.isEmpty { previews[item.id] = output }
+        return output
     }
 
     // MARK: Data
@@ -75,8 +207,10 @@ final class AppModel {
 
     /// The instance as the desktop draws it, from the data the service saved.
     func render(_ instance: WidgetInstance, spec: WidgetSpec? = nil) async -> ScriptEngine.Output {
-        let context = savedContext(instance)
-        return await resolver.render(spec ?? instance.spec, context: store.context(context, for: instance))
+        var instance = instance
+        // An earlier version comes with the options it had then.
+        if let spec { instance.document.spec = spec }
+        return await resolver.render(instance.spec, context: store.context(savedContext(instance), for: instance))
     }
 
     private func savedContext(_ instance: WidgetInstance) -> DataContext {
@@ -133,6 +267,24 @@ final class AppModel {
         revision += 1
     }
 
+    struct Permission: Identifiable {
+        let id: String, command: String?, widgets: [String]
+    }
+
+    /// Every command that may run, with the widgets that use it.
+    var permissions: [Permission] {
+        _ = revision
+        let used = documents.flatMap { doc in doc.spec.dataSources.filter(\.isCommand).map { ($0.command, doc.spec.name) } }
+        return approvals.all(known: used.map(\.0)).map { hash, command in
+            Permission(id: hash, command: command, widgets: Set(used.filter { $0.0 == command }.map(\.1)).sorted())
+        }
+    }
+
+    func revoke(_ permission: Permission) {
+        approvals.revoke(hash: permission.id)
+        revision += 1
+    }
+
     func isApproved(_ command: String) -> Bool {
         _ = revision
         return approvals.isApproved(command)
@@ -162,7 +314,14 @@ final class AppModel {
     func delete(_ doc: WidgetDocument) {
         store.delete(doc.id)
         reload()
+        revokeUnused(in: doc.spec)
         reloadDesktop()
+    }
+
+    /// A widget's permissions go with it, unless another widget runs the same.
+    private func revokeUnused(in spec: WidgetSpec) {
+        let used = Set(documents.flatMap(\.spec.dataSources).map(\.command))
+        for source in spec.dataSources where source.isCommand && !used.contains(source.command) { approvals.revoke(source.command) }
     }
 
     func restore(_ version: WidgetVersion, in doc: WidgetDocument) {
@@ -176,7 +335,7 @@ final class AppModel {
         guard action.changesState else { return fetch(instance.id) }
         store.perform(action, for: instance.id)
         Task {
-            let context = await resolver.rerunScripts(instance.spec, context: store.context(savedContext(instance), for: instance))
+            let context = await resolver.owned(by: instance.document.id, in: store).rerunScripts(instance.spec, context: store.context(savedContext(instance), for: instance))
             store.saveCache(context, for: instance.id)
             revision += 1
             reloadDesktop()
@@ -209,24 +368,74 @@ final class AppModel {
         return "Variant \(n)"
     }
 
-    func add(_ sample: SampleWidget) {
-        let doc = WidgetDocument(prompts: [], spec: sample.spec)
-        attempt("Couldn't add the sample.") { try store.save(doc, note: "Added from samples") }
-        fetch(doc.id)
+    @discardableResult
+    func add(_ spec: WidgetSpec, note: String) -> WidgetDocument {
+        var doc = WidgetDocument(prompts: [], spec: spec)
+        doc.spec.name = freeName(spec.name)
+        attempt("Couldn't add the widget.") { try store.save(doc, note: note) }
+        // A widget that waits for permission has nothing to fetch yet.
+        if pendingCommands(doc).isEmpty { fetch(doc.id) }
         selection = doc.id
+        return doc
     }
 
-    func importFromWidgetForge() async {
+    func duplicate(_ doc: WidgetDocument) { add(doc.spec, note: "Copy of \(doc.spec.name)") }
+
+    func rename(_ doc: WidgetDocument, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != doc.spec.name, var current = store.load(doc.id) else { return }
+        current.spec.name = name
+        save(current, note: "Renamed to \(name)")
+    }
+
+    /// Two widgets with one name can't be told apart in the desktop's widget list.
+    private func freeName(_ name: String) -> String {
+        let taken = Set(documents.map { $0.spec.name.lowercased() })
+        guard taken.contains(name.lowercased()) else { return name }
+        return (2...).lazy.map { "\(name) \($0)" }.first { !taken.contains($0.lowercased()) } ?? name
+    }
+
+    /// Changes one of the widget's own options, such as its city.
+    func setOption(_ id: String, _ value: JSONValue, of doc: WidgetDocument) {
+        guard var current = store.load(doc.id), let index = current.spec.parameters.firstIndex(where: { $0.id == id }),
+              current.spec.parameters[index].coerce(nil) != value else { return }
+        let label = current.spec.parameters[index].label
+        current.spec.parameters[index].defaultValue = value
+        store.removeCachedData(for: doc.id)
+        attempt("Couldn't save the change.") { try store.save(current, note: "Changed \(label.lowercased())") }
+        fetch(doc.id)
+    }
+
+    // MARK: Files
+
+    static let fileType = UTType(exportedAs: "com.beg1nner.w1dget.widget", conformingTo: .json)
+
+    /// Saves the design, without the data it shows, for someone else to open.
+    func share(_ doc: WidgetDocument) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [Self.fileType]
+        panel.nameFieldStringValue = doc.spec.name
+        let options = doc.spec.parameters.map { "\($0.label): \($0.coerce(nil).plainText)" }
+        panel.message = "Saves the design" + (options.isEmpty ? "" : ", with your options (\(options.joined(separator: ", ").prefix(120)))")
+            + (doc.spec.dataSources.contains(where: \.isCommand) ? ", and the commands it runs." : ".") + " Not your keys, or what it shows."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try Data(doc.spec.prettyJSON.utf8).write(to: url, options: .atomic) } catch { errorMessage = error.localizedDescription }
+    }
+
+    func openFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [Self.fileType, .json]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        panel.urls.forEach(openFile)
+    }
+
+    func openFile(_ url: URL) {
         do {
-            let found = try await WidgetForgeImport.documents()
-            let have = Set(documents.map(\.spec))
-            let new = found.filter { !have.contains($0.spec) }
-            for doc in new { try store.save(doc, note: "Imported from WidgetForge") }
-            reload()
-            for doc in new { fetch(doc.id) }
-            if new.isEmpty { errorMessage = found.isEmpty ? "WidgetForge has no widgets." : "Those widgets are already here." }
+            let text = try String(contentsOf: url, encoding: .utf8)
+            imports.append(WidgetImport(spec: try WidgetMCPServer.validatedSpec(json: text)))
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "“\(url.lastPathComponent)” isn't a widget W1dget can read."
         }
     }
 
@@ -241,13 +450,19 @@ final class AppModel {
 
     // MARK: Links
 
-    /// `w1dget://widget/<id>` shows a widget; other links tapped in a widget open where they belong.
+    /// `w1dget://widget/<id>` shows a widget, `w1dget://gallery` the ready-made ones; other links tapped in a widget open where they belong.
     func open(_ url: URL) -> Bool {
+        if url.isFileURL { openFile(url); return true }
         guard url.scheme == "w1dget" else { return false }
+        #if DEBUG
+        if url.host == "debug" { openDebugLink(url); return true }
+        #endif
         if url.host == "widget", let id = UUID(uuidString: url.lastPathComponent), let instance = store.instance(id) {
             reload()
             selection = instance.document.id
             variantID = instance.variant?.id
+        } else if url.host == "gallery" {
+            place = .gallery
         }
         return true
     }
@@ -285,49 +500,5 @@ final class AppModel {
             isRepairing = false
             checkExtension()
         }
-    }
-}
-
-/// Copies widgets out of WidgetForge through its own MCP server, so no access to another app's
-/// files is needed. WidgetForge has to be open.
-enum WidgetForgeImport {
-    struct Failure: LocalizedError { var errorDescription: String? }
-
-    static func documents(endpoint: URL = URL(string: "http://127.0.0.1:7337/mcp")!) async throws -> [WidgetDocument] {
-        let list = try await call("list_widgets", [:], endpoint)
-        // With no widgets it answers in plain words instead of JSON.
-        guard let rows = try? JSONSerialization.jsonObject(with: Data(list.utf8)) as? [[String: Any]] else { return [] }
-        var out: [WidgetDocument] = []
-        for id in rows.compactMap({ $0["id"] as? String }) {
-            let text = try await call("get_widget", ["id": id], endpoint)
-            guard let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], let spec = object["spec"] else { continue }
-            var doc = WidgetDocument(prompts: object["requests"] as? [String] ?? [],
-                                     spec: try JSONDecoder().decode(WidgetSpec.self, from: JSONSerialization.data(withJSONObject: spec)))
-            for variant in object["variants"] as? [[String: Any]] ?? [] {
-                guard let name = variant["name"] as? String else { continue }
-                let values = try JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: variant["values"] ?? [:]))
-                doc.variants.append(WidgetVariant(name: name, values: values))
-            }
-            out.append(doc)
-        }
-        return out
-    }
-
-    private static func call(_ tool: String, _ arguments: [String: Any], _ endpoint: URL) async throws -> String {
-        var request = URLRequest(url: endpoint, timeoutInterval: 10)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": tool, "arguments": arguments],
-        ] as [String: Any])
-        guard let (data, _) = try? await URLSession.shared.data(for: request) else {
-            throw Failure(errorDescription: "WidgetForge isn't answering. Open WidgetForge, then try again.")
-        }
-        guard let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let result = reply["result"] as? [String: Any],
-              let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String else {
-            throw Failure(errorDescription: "WidgetForge sent an answer W1dget doesn't understand.")
-        }
-        return text
     }
 }

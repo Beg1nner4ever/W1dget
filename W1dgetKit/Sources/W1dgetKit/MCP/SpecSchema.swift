@@ -69,6 +69,7 @@ public enum SpecSchema {
         "rotation": {"type": "number", "description": "Rotation in degrees, clockwise."},
         "offsetX": {"type": "number", "description": "Shift right in points (negative: left)."},
         "offsetY": {"type": "number", "description": "Shift down in points (negative: up)."},
+        "label": {"type": "string", "description": "What VoiceOver says for this node, when it has no text of its own (an icon button, a drawing). Template string."},
         "action": {
           "type": "object",
           "additionalProperties": false,
@@ -115,6 +116,8 @@ public enum SpecSchema {
               "type": {"type": "string", "enum": \(enumList(WidgetParameter.Kind.self))},
               "default": {"description": "Value the widget itself uses (string, number or boolean)."},
               "options": {"type": "array", "items": {"type": "string"}, "description": "choice only: the values offered."},
+              "min": {"type": "number", "description": "number only: the smallest value that makes sense."},
+              "max": {"type": "number", "description": "number only: the largest value that makes sense."},
               "placeholder": {"type": "string", "description": "Hint in an empty text field."}
             }
           }
@@ -142,6 +145,7 @@ public enum SpecSchema {
               "url": {"type": "string", "description": "HTTPS URL of a JSON API. Prefer keyless APIs; when the API needs a key, write {{secret:NAME}} where it goes (see list_secrets), never the key itself. Give exactly one of url, command or script."},
               "command": {"type": "string", "description": "Shell command run by W1dget's background service on this Mac (zsh login shell); its stdout, ideally JSON, is the data. Only when the user asks for local data. The user must approve each new command in the app before it runs."},
               "script": {"type": "string", "description": "JavaScript defining `function load({ now })` that returns JSON. Bridges: fetch(url) (synchronous HTTPS GET), store.get(key)/store.set(key, value) (persistent, shared with the widget extension), notify(title, body) (posts a macOS notification; the same message replaces itself), now (epoch ms). No approval needed; runs everywhere the resolver runs. Give exactly one of url, command or script."},
+              "purpose": {"type": "string", "description": "What this reads, in a few plain words for a person who doesn't code, e.g. 'Free space on your Mac'. The app shows it; required in practice for a command, where the user decides from it whether to allow it. Say everything the command does."},
               "method": {"type": "string", "enum": ["GET", "POST"]},
               "headers": {
                 "type": "array",

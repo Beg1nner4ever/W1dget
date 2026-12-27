@@ -3,13 +3,12 @@ import ImageIO
 import SwiftUI
 import W1dgetKit
 
-/// One widget at its real size, with everything about it alongside.
+/// One widget on your wallpaper, its earlier versions below, and what you can change beside it.
 struct DetailView: View {
     @Environment(AppModel.self) private var model
     let document: WidgetDocument
     @State private var output: ScriptEngine.Output?
-    @State private var family: WidgetFamilyKind = .medium
-    @AppStorage("detailTab") private var tab: DetailTab = .data
+    @State private var family: WidgetFamilyKind?
 
     private var instance: WidgetInstance { model.selectedInstance ?? WidgetInstance(document: document) }
     private var spec: WidgetSpec { model.previewVersion?.spec ?? document.spec }
@@ -17,74 +16,68 @@ struct DetailView: View {
         let supported = spec.supportedFamilies
         return supported.isEmpty ? WidgetFamilyKind.allCases : supported
     }
+    private var shown: WidgetFamilyKind {
+        family.flatMap { families.contains($0) ? $0 : nil } ?? ShownSize.of(document, families: families)
+    }
 
     var body: some View {
+        // Measured here, so that no text on it can push the page past the window.
+        GeometryReader { geo in
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                ApprovalNotice(document: document)
-                WidgetCanvas(output: output, family: family, isOldVersion: model.previewVersion != nil, instance: instance)
-                controls
+            VStack(spacing: 16) {
+                PermissionCard(document: document)
+                WidgetCanvas(output: output, family: shown, isOldVersion: model.previewVersion != nil, instance: instance)
+                    .overlay(alignment: .bottom) { controls.padding(.bottom, 16) }
+                if model.pendingCommands(document).isEmpty, geo.size.height > 480 { VersionStrip(document: document) }
             }
-            Theme.border.frame(width: 1)
-            VStack(spacing: 0) {
-                Segments(label: "Section", options: DetailTab.allCases.map { ($0, $0.rawValue) }, selection: $tab).padding(14)
-                Group {
-                    switch tab {
-                    case .data: DataPane(document: document, context: output?.context)
-                    case .setup: SetupPane(document: document)
-                    case .history: HistoryPane(document: document)
-                    case .code: CodePane(document: document)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
-            .frame(width: 340)
+            .padding(24)
+            .frame(width: max(0, geo.size.width - 337), height: geo.size.height)
+            Divider()
+            Inspector(document: document, context: output?.context).frame(width: 336)
+        }
         }
         .task(id: RenderKey(spec: spec, revision: model.revision, variant: instance.variant)) {
             output = await model.render(instance, spec: spec)
         }
-        .onAppear { keepFamilyValid() }
-        .onChange(of: families) { keepFamilyValid() }
         .onExitCommand { if model.previewVersion != nil { model.previewVersion = nil } else { model.selection = nil } }
-    }
-
-    private func keepFamilyValid() {
-        if !families.contains(family) { family = families.first ?? .medium }
-    }
-
-    private var controls: some View {
-        HStack(spacing: 10) {
-            if let version = model.previewVersion {
-                Text("version from \(version.createdAt.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(Theme.muted)
-                Spacer()
-                Button("cancel") { model.previewVersion = nil }.buttonStyle(.bracket)
-                Button("use this version") { model.restore(version, in: document) }.buttonStyle(.bracket(.primary))
-            } else {
-                Segments(label: "Size", options: families.map { ($0, $0.displayName.lowercased()) }, selection: $family)
-                    .frame(maxWidth: 360)
-                Spacer()
-                if !document.variants.isEmpty {
-                    @Bindable var model = model
-                    Picker("Variant", selection: $model.variantID) {
-                        Text("default").tag(UUID?.none)
-                        ForEach(document.variants) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { model.selection = nil } label: { Label("My widgets", systemImage: "chevron.left") }.help("My widgets (⌘[)")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu { WidgetMenu(document: document) } label: { Label("More", systemImage: "ellipsis") }.menuIndicator(.hidden)
+            }
+            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.placing = document } label: {
+                    Label("Put on desktop", systemImage: "macwindow.badge.plus").labelStyle(.titleAndIcon)
                 }
-                let busy = model.fetching[instance.id] != nil
-                Button(busy ? "refreshing" : "refresh") { model.fetch(instance.id) }
-                    .buttonStyle(.bracket)
-                    .disabled(busy || document.spec.dataSources.isEmpty)
-                    .help("Get fresh data (⌘R)")
+                .help("How to put it on your desktop (⌘D)")
             }
         }
-        .padding(14)
-        .overlay(alignment: .top) { Theme.border.frame(height: 1) }
+    }
+
+    /// Floats on the canvas: which size, or what to do with an earlier version.
+    @ViewBuilder
+    private var controls: some View {
+        Group {
+            if let version = model.previewVersion {
+                HStack(spacing: 10) {
+                    Text(version.createdAt.formatted(date: .abbreviated, time: .shortened)).padding(.leading, 8)
+                    Button("Back to current") { model.previewVersion = nil }.buttonStyle(.soft)
+                    Button("Restore this design") { model.restore(version, in: document) }.buttonStyle(.soft(.main))
+                }
+            } else if families.count > 1 {
+                Picker("Size", selection: Binding(get: { shown }, set: { family = $0; ShownSize.set($0, for: document.id) })) {
+                    ForEach(families) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+        }
+        .padding(6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
-
-enum DetailTab: String, CaseIterable { case data, setup, history, code }
 
 struct WidgetCanvas: View {
     @Environment(AppModel.self) private var model
@@ -93,66 +86,49 @@ struct WidgetCanvas: View {
     let isOldVersion: Bool
     let instance: WidgetInstance
     @AppStorage("onWallpaper") private var onWallpaper = true
-    @AppStorage("previewDark") private var preview: PreviewMode = .system
     @State private var wallpaper: NSImage?
 
-    enum PreviewMode: String { case system, light, dark
-        var next: Self { switch self { case .system: .light; case .light: .dark; case .dark: .system } }
-        var symbol: String { switch self { case .system: "circle.lefthalf.filled"; case .light: "sun.max"; case .dark: "moon" } }
-        var title: String { switch self { case .system: "the Mac's mode"; case .light: "light mode"; case .dark: "dark mode" } }
-        var scheme: ColorScheme? { switch self { case .system: nil; case .light: .light; case .dark: .dark } }
-    }
-
     var body: some View {
+        let outline = RoundedRectangle(cornerRadius: 18, style: .continuous)
         GeometryReader { geo in
             let size = family.previewSize
-            let scale = max(0.3, min(1, (geo.size.width - 64) / size.width, (geo.size.height - 64) / size.height))
+            let scale = max(0.3, min(1, (geo.size.width - 48) / size.width, (geo.size.height - 110) / size.height))
             ZStack {
                 if onWallpaper, let wallpaper {
-                    // Clipping hides the overflow but still lets it take clicks, which covered the
-                    // allow button above.
+                    // Clipping hides the overflow but still lets it take clicks from what's around it.
                     Color.clear.overlay { Image(nsImage: wallpaper).resizable().scaledToFill() }.clipped().allowsHitTesting(false)
                 } else {
-                    DotGrid()
+                    Theme.sidebar
                 }
                 if let output {
-                    SpecPreview(spec: output.spec, family: family, context: output.context)
-                        .modifier(Scheme(scheme: preview.scheme))
+                    WidgetPicture(spec: output.spec, family: family, context: output.context)
                         // Buttons work here as on the desktop, but not on an old version.
                         .environment(\.specActionButton, isOldVersion ? nil : buttons)
                         .shadow(color: .black.opacity(0.25), radius: 16, y: 7)
                         .scaleEffect(scale)
                         .frame(width: size.width * scale, height: size.height * scale)
+                        .offset(y: -16)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
+        .frame(minHeight: 120)
+        .clipShape(outline)
+        .contentShape(outline)
         .overlay(alignment: .topTrailing) {
-            HStack(spacing: 6) {
-                canvasButton(preview.symbol, "Showing \(preview.title)") { preview = preview.next }
-                if wallpaper != nil { canvasButton(onWallpaper ? "photo.fill" : "photo", "Show on your wallpaper") { onWallpaper.toggle() } }
+            if wallpaper != nil {
+                Button { onWallpaper.toggle() } label: {
+                    Image(systemName: onWallpaper ? "photo.fill" : "photo").frame(width: 32, height: 28)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(onWallpaper ? "Show on a plain background" : "Show on your wallpaper")
+                .accessibilityLabel("Show on your wallpaper")
+                .accessibilityAddTraits(onWallpaper ? .isSelected : [])
+                .padding(12)
             }
-            .padding(12)
         }
         .task { wallpaper = await Wallpaper.load() }
-    }
-
-    private struct Scheme: ViewModifier {
-        let scheme: ColorScheme?
-        func body(content: Content) -> some View {
-            if let scheme { content.environment(\.colorScheme, scheme) } else { content }
-        }
-    }
-
-    private func canvasButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).frame(width: 28, height: 28)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.small))
-                .overlay(RoundedRectangle(cornerRadius: Theme.small).strokeBorder(Theme.border))
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
     }
 
     private var buttons: SpecActionButtonMaker {
@@ -160,20 +136,6 @@ struct WidgetCanvas: View {
         return SpecActionButtonMaker { action, label in
             AnyView(Button { model.perform(action, for: instance) } label: { label }.buttonStyle(.plain))
         }
-    }
-}
-
-struct DotGrid: View {
-    var body: some View {
-        Canvas { ctx, size in
-            for y in stride(from: 9.0, to: size.height, by: 18) {
-                for x in stride(from: 9.0, to: size.width, by: 18) {
-                    ctx.fill(Path(ellipseIn: CGRect(x: x - 0.75, y: y - 0.75, width: 1.5, height: 1.5)), with: .color(Theme.borderStrong))
-                }
-            }
-        }
-        .background(Theme.bg)
-        .accessibilityHidden(true)
     }
 }
 
@@ -194,42 +156,232 @@ enum Wallpaper {
     }
 }
 
-/// Specs come from agents, so no command runs until the user has read and allowed that exact text.
-struct ApprovalNotice: View {
+/// All kept versions, also when the window has no room for the strip below the widget.
+struct HistorySheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let document: WidgetDocument
+    @State private var versions: [WidgetVersion] = []
+
+    var body: some View {
+        let current = versions.first { $0.spec == document.spec }?.id
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Earlier versions of “\(document.spec.name)”").font(Theme.title).lineLimit(2)
+                Text(versions.count > 1 ? "Pick one to look at it. Nothing changes until you restore it." : "There are none yet. Every change you make is kept here.")
+                    .foregroundStyle(Theme.secondary)
+            }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), alignment: .leading)], alignment: .leading, spacing: 18) {
+                    ForEach(versions) { version in
+                        VersionThumb(document: document, version: version, isCurrent: version.id == current, isShown: model.previewVersion?.id == version.id) {
+                            model.selection = document.id
+                            model.previewVersion = version.id == current ? nil : version
+                            dismiss()
+                        }
+                    }
+                }
+                .padding(4)
+            }
+            HStack {
+                Text("W1dget keeps the latest \(SpecStore.maxVersions).").foregroundStyle(Theme.secondary)
+                Spacer()
+                Button("Done") { dismiss() }.buttonStyle(.soft(.main)).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 620, height: 460)
+        .background(Theme.canvas)
+        .foregroundStyle(Theme.text)
+        .font(Theme.body)
+        .task { versions = model.store.versions(of: document.id) }
+    }
+}
+
+/// Every design this widget has had, as pictures. Hidden until there is something to go back to.
+struct VersionStrip: View {
     @Environment(AppModel.self) private var model
     let document: WidgetDocument
-    @State private var textHeight: CGFloat = 0
-    private let maxHeight: CGFloat = 300
+    @State private var versions: [WidgetVersion] = []
+
+    var body: some View {
+        let current = versions.first { $0.spec == document.spec }?.id
+        VStack(alignment: .leading, spacing: 10) {
+            if versions.count > 1 {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Earlier versions").font(Theme.section)
+                    Spacer()
+                    if model.previewVersion != nil {
+                        Text("Shown with today's data").font(Theme.small).foregroundStyle(Theme.secondary)
+                    }
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(versions) { version in
+                            VersionThumb(document: document, version: version, isCurrent: version.id == current,
+                                         isShown: model.previewVersion.map { $0.id == version.id } ?? (version.id == current)) {
+                                model.previewVersion = version.id == current ? nil : version
+                            }
+                        }
+                    }
+                    .padding(3)
+                }
+                .frame(height: 108)
+            }
+        }
+        .task(id: document.updatedAt) { versions = model.store.versions(of: document.id) }
+    }
+}
+
+struct VersionThumb: View {
+    @Environment(AppModel.self) private var model
+    let document: WidgetDocument
+    let version: WidgetVersion
+    let isCurrent: Bool
+    let isShown: Bool
+    let pick: () -> Void
+    @State private var output: ScriptEngine.Output?
+
+    var body: some View {
+        let families = version.spec.supportedFamilies
+        let family: WidgetFamilyKind = families.contains(.medium) ? .medium : families.first ?? .medium
+        let scale = 80 / family.previewSize.height
+        Button(action: pick) {
+            VStack(alignment: .leading, spacing: 5) {
+                ZStack {
+                    if let output {
+                        WidgetPicture(spec: output.spec, family: family, context: output.context).scaleEffect(scale).allowsHitTesting(false)
+                    }
+                }
+                .frame(width: family.previewSize.width * scale, height: 80)
+                .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+                .overlay { if isShown { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2.5).padding(-3) } }
+                Text(isCurrent ? "Current" : version.createdAt.formatted(.relative(presentation: .named)))
+                    .font(Theme.small).foregroundStyle(isShown ? Theme.accent : Theme.secondary).lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(version.note ?? "Design change")
+        .accessibilityLabel("Version from \(version.createdAt.formatted(date: .abbreviated, time: .shortened)). \(version.note ?? "")")
+        .accessibilityAddTraits(isShown ? .isSelected : [])
+        .task { output = await model.render(WidgetInstance(document: document), spec: version.spec) }
+    }
+}
+
+/// Specs come from agents and other people, so no command runs until the user has seen and allowed
+/// that exact text. One at a time, and Allow works only once its end has been on screen.
+struct PermissionCard: View {
+    @Environment(AppModel.self) private var model
+    let document: WidgetDocument
 
     var body: some View {
         let pending = model.pendingCommands(document)
-        if !pending.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(pending.count == 1 ? "This widget wants to run a command on your Mac" : "This widget wants to run \(pending.count) commands on your Mac")
-                    .font(Theme.font(13, .semibold))
-                Text("It runs as you, on every refresh, in the background. Allow it only if you know what it does.")
-                    .foregroundStyle(Theme.muted)
-                ScrollView {
-                    VStack(spacing: 8) { ForEach(pending, id: \.self) { CodeBlock(text: $0) } }
-                        .background { GeometryReader { geo in
-                            Color.clear.onChange(of: geo.size.height, initial: true) { textHeight = $1 }
-                        } }
-                }
-                .frame(maxHeight: maxHeight)
-                .fixedSize(horizontal: false, vertical: true)
-                if textHeight > maxHeight {
-                    // Scroll bars are hidden by default; never let the end of a command go unnoticed.
-                    Label("There is more. Scroll to read all of it.", systemImage: "arrow.down")
-                        .foregroundStyle(Theme.warning)
-                }
-                Button(pending.count == 1 ? "allow this command" : "allow these commands") { model.approve(pending, for: document) }
-                    .buttonStyle(.bracket(.primary))
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface)
-            .overlay(alignment: .leading) { Theme.warning.frame(width: 3) }
-            .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+        if let command = pending.first {
+            // What was read belongs to this widget and this text: any other starts from nothing.
+            CommandReview(document: document, command: command, count: pending.count).id([Data(document.id.uuidString.utf8), Data(command.utf8)])
         }
+    }
+}
+
+private struct CommandReview: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    let document: WidgetDocument
+    let command: String
+    let count: Int
+    @State private var showsCommand = false
+    @State private var isDeclined = false
+    @State private var sawEnd = false
+    @State private var textHeight: CGFloat = 0
+    private let maxHeight: CGFloat = 170
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if isDeclined {
+                HStack {
+                    Text("“\(document.spec.name)” isn't allowed to run its command, so it has nothing to show.").lineLimit(2)
+                    Spacer()
+                    Button("Review") { isDeclined = false }.buttonStyle(.soft)
+                }
+            } else {
+                question
+                if showsCommand { text }
+                buttons
+            }
+        }
+        .padding(16)
+        .background(Theme.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var question: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "hand.raised.fill").font(.system(size: 20)).foregroundStyle(Theme.warning).frame(width: 28).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Let “\(document.spec.name)” run a command on your Mac?\(count > 1 ? " (\(count) to review)" : "")").font(Theme.section).lineLimit(2)
+                if let purpose = document.spec.dataSources.first(where: { $0.command.utf8.elementsEqual(command.utf8) && !$0.purpose.isEmpty })?.purpose {
+                    Text("The widget says: “\(purpose)”. W1dget can't check that.").lineLimit(3).help(purpose)
+                } else {
+                    Text("The widget doesn't say what it's for.").foregroundStyle(Theme.warning)
+                }
+                Text(showsCommand
+                    ? "It can do anything you can, and runs \(schedule). Allowing covers exactly this text, in any of your widgets, with the options you set. Take it back any time in Settings."
+                    : "A command can do anything you can: read or change files, and go online. It runs \(schedule), also while this window is closed.")
+                    .foregroundStyle(Theme.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView {
+                CodeBlock(text: CommandApprovals.readable(command))
+                    .background { GeometryReader { geo in
+                        let frame = geo.frame(in: .named("command"))
+                        Color.clear
+                            .onChange(of: frame.height, initial: true) { textHeight = frame.height }
+                            .onChange(of: frame.maxY, initial: true) { if frame.height > 0, frame.maxY <= maxHeight + 8 { sawEnd = true } }
+                    } }
+            }
+            .coordinateSpace(name: "command")
+            .scrollIndicators(.visible)
+            .frame(height: min(maxHeight, max(40, textHeight)))
+            // Always one line, so that Allow doesn't move away from the pointer as it becomes available.
+            if sawEnd {
+                Label("That's the whole command.", systemImage: "checkmark").foregroundStyle(Theme.secondary)
+            } else if voiceOver {
+                // VoiceOver reads the text without scrolling it, so there the user says when it's done.
+                Button("I've heard the whole command") { sawEnd = true }.buttonStyle(.plainLink)
+            } else {
+                Label("Scroll to the end to allow it.", systemImage: "arrow.down").foregroundStyle(Theme.warning)
+            }
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            Button("Delete widget…") { model.pendingDeletion = document }.buttonStyle(.plainLink(Theme.danger))
+            Spacer()
+            Button("Don't allow") { isDeclined = true; showsCommand = false }.buttonStyle(.soft)
+            if showsCommand {
+                Button("Allow") { model.approve([command], for: document) }.buttonStyle(.soft(.main)).disabled(!sawEnd)
+            } else {
+                Button("See the command") { showsCommand = true }.buttonStyle(.soft(.main))
+            }
+        }
+    }
+
+    private var schedule: String {
+        document.spec.effectiveLiveSeconds.map { "every \($0 == 1 ? "second" : "\($0) seconds")" }
+            ?? "every \(Interval.name(minutes: document.spec.effectiveRefreshMinutes))"
+    }
+}
+
+enum Interval {
+    static func name(minutes: Int) -> String {
+        minutes % 1440 == 0 ? (minutes == 1440 ? "day" : "\(minutes / 1440) days")
+            : minutes % 60 == 0 ? (minutes == 60 ? "hour" : "\(minutes / 60) hours") : "\(minutes) minutes"
     }
 }

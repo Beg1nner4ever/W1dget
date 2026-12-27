@@ -172,7 +172,21 @@ struct SpecProvider: AppIntentTimelineProvider {
         let entry = await Self.entry(widgetID: configuration.widget?.id, fetch: true, refreshMinutes: configuration.refresh.minutes)
         log.debug("timeline for \(entry.document?.spec.name ?? "-", privacy: .public)")
         let minutes = configuration.refresh.minutes ?? entry.document?.spec.effectiveRefreshMinutes ?? 60
-        return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(TimeInterval(minutes * 60))))
+        let refresh = entry.date.addingTimeInterval(TimeInterval(minutes * 60))
+        let ahead = Self.upcoming(of: entry, until: refresh)
+        // A clock is drawn at most an hour ahead: come back for more then. Data that is still fresh isn't fetched again.
+        let everyMinute = ahead.count > 1 && ahead[1].date.timeIntervalSince(ahead[0].date) <= 60
+        return Timeline(entries: [entry] + ahead, policy: .after(everyMinute ? min(refresh, ahead.last!.date.addingTimeInterval(60)) : refresh))
+    }
+
+    /// What a script that draws the time will show until the next refresh.
+    private static func upcoming(of entry: SpecEntry, until end: Date) -> [SpecEntry] {
+        guard let shown = entry.document else { return [] }
+        return ScriptEngine.upcoming(shown.spec, context: entry.context, from: entry.date, until: end).map { date, output in
+            var document = shown
+            document.spec = output.spec
+            return SpecEntry(date: date, document: document, context: output.context, instanceID: entry.instanceID)
+        }
     }
 
     /// The entry for the widget with `widgetID`, or for `fallback`'s pick when none is chosen yet
@@ -197,7 +211,7 @@ struct SpecProvider: AppIntentTimelineProvider {
         let urlCache = store.loadCache(id)
         let cached = commandResults?.merged(withFallback: urlCache) ?? urlCache
         // Extensions have a tight time budget; keep requests short and fall back to cache.
-        let resolver = DataResolver(timeout: 8, notifier: WidgetNotifier.system)
+        let resolver = DataResolver(timeout: 8, notifier: WidgetNotifier.system).owned(by: doc.id, in: store)
         var ctx = cached ?? .empty
         // Clicking a state button reloads the widget too; reuse data that's still fresh then,
         // so the click shows instantly. A refresh button asks for new data explicitly.
@@ -296,13 +310,6 @@ struct SpecWidgetView: View {
         }
     }
 
-    /// Why a spec produced no layout: the script's error, else a failed data source.
-    private var problem: String? {
-        let errors = entry.context.errors
-        if let script = errors[ScriptEngine.errorKey] { return "Script error: \(script)" }
-        return errors.sorted { $0.key < $1.key }.first.map { "'\($0.key)' failed: \($0.value)" }
-    }
-
     var body: some View {
         if entry.isGalleryPreview {
             GalleryPreview(family: kind)
@@ -319,24 +326,18 @@ struct SpecWidgetView: View {
                 // A click outside the widget's own buttons opens it in the app.
                 .widgetURL(URL(string: "w1dget://widget/\((entry.instanceID ?? doc.id).uuidString)"))
                 .containerBackground(for: .widget) { SpecBackgroundView(doc.spec.background, context: entry.context).widgetAppearance(doc.spec.appearance) }
-        } else if let doc = entry.document, let problem {
-            // Say why instead of a generic message: usually a script that threw.
-            VStack(alignment: .leading, spacing: 4) {
-                Label(doc.spec.name, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
-                Text(problem)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(8)
-                Spacer(minLength: 0)
+        } else if let doc = entry.document, !entry.context.errors.isEmpty {
+            VStack(spacing: 6) {
+                Pocket(width: 40)
+                Text(doc.spec.name).font(.caption.weight(.semibold)).lineLimit(1)
+                Text("Can't be drawn right now. Click to see why.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .widgetURL(URL(string: "w1dget://widget/\((entry.instanceID ?? doc.id).uuidString)"))
             .containerBackground(.fill.tertiary, for: .widget)
         } else {
             VStack(spacing: 6) {
-                Image(systemName: "wand.and.stars").font(.title2)
-                Text(entry.document == nil ? "Right-click, then Edit, to pick a widget" : "This widget has no layout")
+                Pocket(width: 44)
+                Text(entry.document == nil ? "Right-click, choose Edit and pick a widget" : "This widget has nothing to show")
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
@@ -346,110 +347,24 @@ struct SpecWidgetView: View {
     }
 }
 
-/// A generic preview for the widget gallery: a hint of the kinds of widgets an AI can design here.
+/// What macOS shows for W1dget in its own list of widgets.
 struct GalleryPreview: View {
     let family: WidgetFamilyKind
 
-    static let background = LinearGradient(
-        colors: [Color(red: 0.36, green: 0.27, blue: 0.95), Color(red: 0.62, green: 0.25, blue: 0.85), Color(red: 0.95, green: 0.38, blue: 0.55)],
-        startPoint: .topLeading, endPoint: .bottomTrailing
-    )
-
-    private struct Sample: Identifiable {
-        let symbol: String
-        let title: String
-        let value: String
-        var id: String { title }
-    }
-
-    private let samples = [
-        Sample(symbol: "chart.line.uptrend.xyaxis", title: "Prices", value: "+2.4%"),
-        Sample(symbol: "cloud.sun.fill", title: "Weather", value: "21°"),
-        Sample(symbol: "hourglass", title: "Countdown", value: "15 days"),
-        Sample(symbol: "newspaper.fill", title: "Headlines", value: "Top 5"),
-        Sample(symbol: "gauge.with.dots.needle.50percent", title: "Stats", value: "72%"),
-        Sample(symbol: "terminal.fill", title: "Your CLI", value: "JSON"),
-    ]
+    static let background = Pocket.spruce
 
     var body: some View {
-        switch family {
-        case .small:
-            VStack(alignment: .leading, spacing: 0) {
-                badge
-                Spacer(minLength: 0)
-                title
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        case .medium:
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 0) {
-                    badge
-                    Spacer(minLength: 0)
-                    title
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                grid(Array(samples.prefix(4)), columns: 2)
-                    .frame(maxWidth: .infinity)
-            }
-        case .large, .extraLarge:
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    badge
-                    title
-                }
-                grid(family == .large ? Array(samples.prefix(4)) : samples, columns: family == .large ? 2 : 3)
-            }
+        let words = VStack(alignment: family == .medium ? .leading : .center, spacing: 3) {
+            Text("Your widgets").font(.system(size: family == .small ? 14 : 18, weight: .semibold))
+            Text("Pick one after adding this.").font(.system(size: family == .small ? 11 : 13)).opacity(0.85)
         }
-    }
-
-    private var badge: some View {
-        Image(systemName: "wand.and.stars")
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 36, height: 36)
-            .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private var title: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("W1dget")
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-            Text("Any widget, designed by your AI")
-                .font(.system(size: 11, weight: .medium))
-                .opacity(0.8)
-                .lineLimit(2)
+        .foregroundStyle(Color(red: 0.89, green: 0.96, blue: 0.93))
+        .multilineTextAlignment(family == .medium ? .leading : .center)
+        if family == .medium {
+            HStack(spacing: 20) { Pocket(width: 104); words }
+        } else {
+            VStack(spacing: family == .small ? 8 : 22) { Pocket(width: family == .small ? 70 : 170); words }
         }
-        .foregroundStyle(.white)
-    }
-
-    private func grid(_ items: [Sample], columns: Int) -> some View {
-        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-            ForEach(0..<((items.count + columns - 1) / columns), id: \.self) { row in
-                GridRow {
-                    ForEach(items[(row * columns)..<min(items.count, (row + 1) * columns)]) { tile($0) }
-                }
-            }
-        }
-    }
-
-    private func tile(_ sample: Sample) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: sample.symbol)
-                .font(.system(size: 13, weight: .semibold))
-            Spacer(minLength: 0)
-            Text(sample.value)
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(sample.title)
-                .font(.system(size: 9, weight: .medium))
-                .opacity(0.75)
-                .lineLimit(1)
-        }
-        .foregroundStyle(.white)
-        .padding(8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -461,7 +376,7 @@ struct W1dgetWidget: Widget {
             SpecWidgetView(entry: entry)
         }
         .configurationDisplayName("W1dget")
-        .description("A widget your AI assistant designed in W1dget.")
+        .description("Any widget you made or added in W1dget.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
@@ -474,7 +389,7 @@ struct W1dgetLiveWidget: Widget {
             SpecWidgetView(entry: entry)
         }
         .configurationDisplayName("W1dget Live")
-        .description("A W1dget widget that updates every few seconds, such as free memory.")
+        .description("For your widgets that update every few seconds.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }

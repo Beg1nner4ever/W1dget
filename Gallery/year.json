@@ -1,0 +1,21 @@
+{
+  "name": "A year in dots",
+  "summary": "Watch one dot fill in for every day of the year.",
+  "refreshMinutes": 30,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#F3F4EF"
+    ],
+    "colorsDark": [
+      "#202322"
+    ]
+  },
+  "families": [
+    "small",
+    "medium",
+    "large"
+  ],
+  "dataSources": [],
+  "script": "function render({ family, now }) {\n  const small = family === \"small\", large = family === \"large\";\n  const d = new Date(now), y = d.getFullYear();\n  const day = (m,n) => (Date.UTC(y,m,n) - Date.UTC(y,0,1)) / 86400000;\n  const today = day(d.getMonth(),d.getDate()), total = day(12,1);\n  const left = total - today - 1;\n  const title = <text fontSize={large ? 42 : small ? 20 : 37} weight=\"bold\" design=\"monospaced\">{y}</text>;\n  const remaining = <text fontSize={large ? 19 : small ? 13 : 14} weight=\"medium\">{left === 0 ? \"Last day\" : left === 1 ? \"1 day left\" : left+\" days left\"}</text>;\n  const grid = (start,count,cols,step) => {\n    const w = step*cols, ht = step*Math.ceil(count/cols);\n    const dots = [\"\",\"\",\"\"];\n    for(let i=0; i<count; i++){\n      const group = i+start < today ? 0 : i+start === today ? 1 : 2;\n      const r = step * [.33,.38,.2][group];\n      const x = step*(.5+i%cols), y = step*(.5+Math.floor(i/cols));\n      dots[group] += \"M\"+(x-r)+\" \"+y+\"a\"+r+\" \"+r+\" 0 1 0 \"+2*r+\" 0a\"+r+\" \"+r+\" 0 1 0 \"+(-2*r)+\" 0Z\";\n    }\n    return <zstack>\n      {dots.map((path,i) => path && <path d={path} viewBox={\"0 0 \"+w+\" \"+ht} width={w} height={ht}\n        color={i===1 ? \"#FF4931\" : \"primary\"} opacity={i===2 ? .33 : 1}/>)}\n      {dots[1] && <shape shape=\"circle\" width={step*.32} height={step*.32}\n        color=\"primary\" offsetX={step*((today-start)%cols+.5)-w/2} offsetY={step*(Math.floor((today-start)/cols)+.5)-ht/2}/>}\n    </zstack>;\n  };\n  if (small) return <vstack spacing={8}>\n    <hstack spacing={0}>{title}<spacer/>{remaining}</hstack>\n    {grid(0,total,23,5.9)}\n  </vstack>;\n  if (!large) return <hstack spacing={15}>\n    <vstack spacing={5} width={95} alignment=\"leading\">\n      {title}{remaining}\n      <text design=\"monospaced\" fontSize={14} opacity={.66}>{today+1} / {total}</text>\n    </vstack>\n    {grid(0,total,25,8.75)}\n  </hstack>;\n  const months = \"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec\".split(\" \");\n  return <vstack spacing={13}>\n    <hstack>{title}<spacer/>{remaining}</hstack>\n    {Array.from({length:4},(_,row) => <hstack spacing={23}>\n      {[0,1,2].map(col => {\n        const m = 3*row+col;\n        return <vstack spacing={4} width={95} height={61} alignment=\"leading\">\n          <text fontSize={14} weight={d.getMonth()===m ? \"black\" : \"medium\"} design=\"monospaced\">{months[m]}</text>\n          {grid(day(m,1),day(m+1,0)-day(m,1)+1,8,10)}\n        </vstack>;\n      })}\n    </hstack>)}\n  </vstack>;\n}"
+}

@@ -1,0 +1,82 @@
+{
+  "name": "Across time",
+  "summary": "Find the next time three cities are all at work.",
+  "refreshMinutes": 60,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#112C30"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "parameters": [
+    {
+      "id": "first",
+      "title": "First city",
+      "type": "text",
+      "default": "New York"
+    },
+    {
+      "id": "second",
+      "title": "Second city",
+      "type": "text",
+      "default": "London"
+    },
+    {
+      "id": "third",
+      "title": "Third city",
+      "type": "text",
+      "default": "Berlin"
+    },
+    {
+      "id": "start",
+      "title": "Start hour (0–23)",
+      "type": "number",
+      "default": 9,
+      "min": 0,
+      "max": 23
+    },
+    {
+      "id": "end",
+      "title": "End hour (1–24)",
+      "type": "number",
+      "default": 17,
+      "min": 1,
+      "max": 24
+    },
+    {
+      "id": "days",
+      "title": "Workdays",
+      "type": "choice",
+      "default": "Mon to Fri",
+      "options": [
+        "Mon to Fri",
+        "Every day"
+      ]
+    }
+  ],
+  "state": {
+    "live": true
+  },
+  "dataSources": [
+    {
+      "id": "source0",
+      "script": "function load({param}) {\n  const city = param.first.trim();\n  const reply = JSON.parse(fetch(\"https://geocoding-api.open-meteo.com/v1/search?count=1&name=\"+encodeURIComponent(city)));\n  if (!reply) throw new Error(\"No connection\");\n  const place = reply.results?.[0];\n  return place ? {name:place.name,zone:place.timezone} : {unknown:city};\n}",
+      "purpose": "The time zone of the first city"
+    },
+    {
+      "id": "source1",
+      "script": "function load({param}) {\n  const city = param.second.trim();\n  const reply = JSON.parse(fetch(\"https://geocoding-api.open-meteo.com/v1/search?count=1&name=\"+encodeURIComponent(city)));\n  if (!reply) throw new Error(\"No connection\");\n  const place = reply.results?.[0];\n  return place ? {name:place.name,zone:place.timezone} : {unknown:city};\n}",
+      "purpose": "The time zone of the second city"
+    },
+    {
+      "id": "source2",
+      "script": "function load({param}) {\n  const city = param.third.trim();\n  const reply = JSON.parse(fetch(\"https://geocoding-api.open-meteo.com/v1/search?count=1&name=\"+encodeURIComponent(city)));\n  if (!reply) throw new Error(\"No connection\");\n  const place = reply.results?.[0];\n  return place ? {name:place.name,zone:place.timezone} : {unknown:city};\n}",
+      "purpose": "The time zone of the third city"
+    }
+  ],
+  "script": "function clock(zone) {\n  const fmt = new Intl.DateTimeFormat(\"en-GB\", {timeZone:zone, weekday:\"short\", hour:\"2-digit\", minute:\"2-digit\",hourCycle:\"h23\"});\n  return t => {\n    const parts = {};\n    for (const part of fmt.formatToParts(t)) parts[part.type] = part.value;\n    return {day:parts.weekday, hour:Number(parts.hour)+Number(parts.minute)/60, label:parts.hour+\":\"+parts.minute};\n  };\n}\n\nfunction shared(times, now, options) {\n  const slot = 15*60000;\n  const start = Math.max(0,Math.floor(options.start));\n  const end = Math.min(24,Math.floor(options.end));\n  if (start >= end) return null;\n  let from;\n  for(let t = Math.ceil(now/slot)*slot; t < now+8*86400000; t+=slot) {\n    const free = times.every(time => {\n      const {day,hour} = time(t);\n      const weekday = day !== \"Sun\" && day !== \"Sat\";\n      return (weekday || options.days === \"Every day\") && hour >= start && hour < end;\n    });\n    if (free && !from) from = t;\n    if (!free && from) return {from, to:t};\n  }\n  return null;\n}\n\nfunction face(t) {\n  const night = t.hour<6 || t.hour>=19;\n  const hand = (length,angle,weight) => <shape shape=\"capsule\" color={night ? \"#D5E4F8\" : \"#FFD46E\"}\n    width={weight} height={length} rotation={angle}\n    offsetX={Math.sin(angle*Math.PI/180)*length/2} offsetY={-Math.cos(angle*Math.PI/180)*length/2}/>;\n  return <zstack width={54} height={54}>\n    <shape shape=\"circle\" width={52} height={52} stroke={night ? \"#D5E4F8\" : \"#FFD46E\"} lineWidth={1.5}/>\n    {Array.from({length:12},(_,i)=><shape shape=\"circle\" color=\"#FAFCF9\"\n      width={i%3 ? 1.5 : 3} height={i%3 ? 1.5 : 3} offsetX={21*Math.sin(i*Math.PI/6)} offsetY={21*Math.cos(i*Math.PI/6)}/>)}\n    {hand(13,30*t.hour,3.8)}\n    {hand(19,360*(t.hour%1),2)}\n    <shape shape=\"circle\" width={5} height={5} color=\"#FF8366\"/>\n  </zstack>;\n}\n\nfunction render({data,now,family}) {\n  const small = family===\"small\";\n  const cities = [data.source0,data.source1,data.source2];\n  const white = \"#F4FAF6\", mint = \"#8BF9D8\";\n  if (!cities.every(c => c?.zone)) return <vstack alignment=\"center\" spacing={9}>\n    <symbol symbol=\"globe\" color={mint} fontSize={29}/>\n    <text alignment=\"center\" color={white} fontSize={15}>Check the city names or try later</text>\n    <button action={{type:\"refresh\"}}><text width={100} height={30} stroke={mint} cornerRadius={15} color={mint}>Try again</text></button>\n  </vstack>;\n  const clocks = cities.map(c => clock(c.zone));\n  const window = shared(clocks,now,data.param);\n  const live = data.state.live;\n  const minutes = window ? (window.to-window.from)/60000 : 0;\n  const duration = [minutes>=60 ? Math.floor(minutes/60)+\"h\" : \"\",minutes%60 ? minutes%60+\"m\" : \"\"].join(\" \").trim();\n  const showWindow = window && !live;\n  const title = live ? \"Right now\" : window ? (small ? \"Meet · \"+duration : \"Time to meet · \"+duration) : \"No shared hours\";\n  const switcher = <button action={{type:\"toggle\",key:\"live\"}}>\n    <hstack spacing={5} width={small ? 136 : 327} height={30}>\n      <text color={mint} weight=\"bold\" fontSize={small ? 15 : 17} lineLimit={1} minScale={.7}>{title}</text>\n      <spacer/>\n      {!small && <text fontSize={14} color={white}>{live ? \"Find a time\" : \"Show now\"}</text>}\n      <symbol symbol=\"arrow.left.arrow.right\" fontSize={14} color={mint}/>\n    </hstack>\n  </button>;\n  const places = cities.map((city,i) => {\n    const t = clocks[i](showWindow ? window.from : now);\n    const name = <text fontSize={small ? 13 : 15} color={white} weight=\"semibold\" lineLimit={1} minScale={.55}>{city.name}</text>;\n    const day = <text fontSize={small ? 11 : 12} color={mint}>{t.day}</text>;\n    const time = <text fontSize={small ? 13 : 15} design=\"monospaced\" color={white}>{t.label}</text>;\n    if (small) return <hstack spacing={4}>{name}<spacer/>{day}{time}</hstack>;\n    return <vstack spacing={4} width={107} alignment=\"center\">\n      {face(t)}{name}\n      <hstack spacing={6}>{day}{time}</hstack>\n    </vstack>;\n  });\n  if (small) return <vstack spacing={9}>{switcher}<shape fillWidth height={1} color={mint} opacity={.35}/>{places}</vstack>;\n  return <vstack spacing={7}>{switcher}<hstack spacing={4}>{places}</hstack></vstack>;\n}"
+}

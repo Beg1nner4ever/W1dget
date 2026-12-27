@@ -1,0 +1,23 @@
+{
+  "name": "Print shop",
+  "summary": "Shuffle a stack of geometric prints and borrow their colors.",
+  "refreshMinutes": 720,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#F4F3E9"
+    ],
+    "colorsDark": [
+      "#222425"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "state": {
+    "page": 0
+  },
+  "dataSources": [],
+  "script": "const prints = [\n  [\"Riviera\",\"#173992\",\"#F9533B\",\"#FFBF30\",\"#85CDD6\"],\n  [\"Fern house\",\"#053C3C\",\"#62AE70\",\"#DAF379\",\"#F99BA6\"],\n  [\"Poolside\",\"#11355B\",\"#F4B6D7\",\"#00A4D9\",\"#FA5029\"],\n  [\"Orchard\",\"#6E2544\",\"#FF7957\",\"#F3D645\",\"#81B18C\"],\n  [\"Blueprint\",\"#15304C\",\"#2E64DA\",\"#61CFE9\",\"#EBE6BD\"],\n  [\"Marigold\",\"#34122E\",\"#E14127\",\"#FF8E1C\",\"#F6CA51\"],\n  [\"Metro\",\"#132A34\",\"#009982\",\"#E9EB5A\",\"#ED615D\"],\n  [\"Papaya\",\"#152F28\",\"#FA6047\",\"#FABF64\",\"#A4DBDD\"]\n];\n\nfunction render({data,family}) {\n  const small = family===\"small\";\n  const page = data.state.page;\n  const [name,...inks] = prints[page%prints.length];\n  const shapes = [\n    \"M0 0H44A44 44 0 0 1 0 44Z\",\n    \"M0 0Q44 0 44 44Q0 44 0 0Z\",\n    \"M0 0H44V44Z\",\n    \"M0 22A22 22 0 1 0 44 22A22 22 0 1 0 0 22Z\",\n    \"M0 0H44V11H0ZM0 22H44V33H0Z\"\n  ];\n  const cols = small ? 4 : 3, rows = 3, side = small ? 32 : 44;\n  const tile = i => {\n    const index = (i*3+Math.floor(i/cols)+page)%4;\n    const motif = (i*7+Math.floor(i/3)+page*3)%5;\n    return <zstack>\n      <shape width={side} height={side} color={inks[index]} opacity={.76}/>\n      <path d={shapes[motif]} viewBox=\"0 0 44 44\" width={side} height={side}\n        color={inks[(index+1+i%3)%4]} rotation={90*((page+i)%4)}/>\n    </zstack>;\n  };\n  const print = <vstack spacing={0}>\n    {Array.from({length:rows},(_,r)=><hstack spacing={0}>{Array.from({length:cols},(_,c)=>tile(r*cols+c))}</hstack>)}\n  </vstack>;\n  const shuffle = <button label=\"Next palette\" action={{type:\"increment\",key:\"page\"}}>\n    <hstack height={30} width={small ? 128 : 178} spacing={4}>\n      <text lineLimit={1} minScale={.72} fontSize={small ? 17 : 21} design=\"serif\" weight=\"bold\">{name}</text>\n      <spacer/><symbol symbol=\"shuffle\" weight=\"bold\" fontSize={17} width={30} height={30}/>\n    </hstack>\n  </button>;\n  if (small) return <vstack spacing={7} alignment=\"center\">{print}{shuffle}</vstack>;\n  return <hstack spacing={21}>{print}\n    <vstack spacing={6}>\n      {shuffle}\n      {inks.map(ink => <hstack spacing={11}>\n        <shape shape=\"capsule\" color={ink} width={77} height={14}/>\n        <text design=\"monospaced\" fontSize={15} weight=\"medium\">{ink}</text>\n      </hstack>)}\n    </vstack>\n  </hstack>;\n}"
+}

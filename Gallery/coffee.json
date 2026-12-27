@@ -1,0 +1,44 @@
+{
+  "name": "Coffee curve",
+  "summary": "Estimate the caffeine left at bedtime from the coffees you log.",
+  "refreshMinutes": 15,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#321D1B"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "parameters": [
+    {
+      "id": "dose",
+      "title": "Caffeine per cup (mg)",
+      "type": "number",
+      "default": 80,
+      "min": 1,
+      "max": 500
+    },
+    {
+      "id": "bed",
+      "title": "Bedtime (24-hour clock)",
+      "type": "text",
+      "default": "23:00"
+    },
+    {
+      "id": "half",
+      "title": "Half-life (hours)",
+      "type": "number",
+      "default": 5,
+      "min": 1,
+      "max": 24
+    }
+  ],
+  "state": {
+    "cups": "[]"
+  },
+  "dataSources": [],
+  "script": "function bedtime(now, clock) {\n  const match = /^([01]?\\d|2[0-3]):([0-5]\\d)$/.exec(clock.trim());\n  const end = new Date(now);\n  end.setHours(match ? Number(match[1]) : 23,match ? Number(match[2]) : 0,0,0);\n  if (end.getTime() <= now) end.setDate(end.getDate()+1);\n  return end.getTime();\n}\n\nfunction render({data,family,now}) {\n  const small = family === \"small\";\n  const {bed,half,dose} = data.param;\n  const serving = Math.min(500,Math.max(1,Math.round(dose)));\n  const life = Math.max(1,Math.min(24,half))*3600000;\n  const end = bedtime(now,bed);\n  const time = t => new Date(t).toTimeString().slice(0,5);\n  const cups = JSON.parse(data.state.cups).filter(([t]) => now-t < 12*life);\n  const amount = t => cups.reduce((mg,[at,size]) => mg + size*2**((at-t)/life),0);\n  const preview = cups.length === 0;\n  const current = amount(now);\n  const initial = preview ? serving : current;\n  const estimate = t => initial * 2**((now-t)/life);\n  const cream = \"#FFF3DA\", orange = \"#FEB262\";\n  // A set action is assembled when the widget renders. Show the exact log time.\n  const log = <button action={{type:\"set\",key:\"cups\",value:JSON.stringify([...cups.slice(-63),[Math.floor(now),serving]])}}>\n    <hstack width={small ? 135 : 141} height={32} cornerRadius={16} stroke={orange} alignment=\"center\" spacing={5}>\n      <symbol symbol=\"plus\" color={orange} weight=\"bold\" fontSize={12}/>\n      <text color={cream} fontSize={14} weight=\"medium\">Cup at {time(now)}</text>\n    </hstack>\n  </button>;\n  const amountLabel = <text fontSize={small ? 29 : 32} design=\"serif\" weight=\"bold\" color={cream} lineLimit={1} minScale={.6}>{Math.round(current)} mg</text>;\n  const header = <hstack spacing={6}>\n    <symbol symbol=\"cup.and.saucer.fill\" color={orange} fontSize={17}/>\n    <text fontSize={15} color={cream}>Caffeine left</text>\n  </hstack>;\n  const finish = Math.round(estimate(end));\n  if (small) return <vstack spacing={5}>\n    {header}{amountLabel}\n    <text fontSize={13} color={orange} weight=\"medium\">{preview ? serving+\" mg per cup\" : \"≈ \"+finish+\" mg at \"+time(end)}</text>\n    <spacer/>{log}\n  </vstack>;\n  const trace = Array.from({length:41},(_,i) => {\n    const mg = estimate(now+(end-now)*i/40);\n    return (3+4*i)+\" \"+(54-49*mg/initial).toFixed(2);\n  });\n  const curve = \"M\"+trace.join(\"L\");\n  const path = (d,fill,stroke,opacity) => <path viewBox=\"0 0 166 57\" width={166} height={57} d={d} color={fill} stroke={stroke} lineWidth={2} opacity={opacity}/>;\n  return <hstack spacing={22}>\n    <vstack width={141} spacing={preview ? 6 : 3}>\n      {header}{amountLabel}\n      <hstack spacing={6}>\n        <text fontSize={14} color={orange}>{serving} mg per cup</text>\n        {!preview && <button label=\"Remove the last cup\" action={{type:\"set\",key:\"cups\",value:JSON.stringify(cups.slice(0,-1))}}>\n          <symbol symbol=\"arrow.uturn.backward\" width={28} height={28} color={orange} fontSize={15}/>\n        </button>}\n      </hstack>\n      <spacer height={2}/>{log}\n    </vstack>\n    <vstack width={166} spacing={5}>\n      <text color={cream} fontSize={15} weight=\"semibold\">{preview ? \"If you add a cup\" : \"By bedtime\"}</text>\n      <text color={orange} fontSize={15}>≈ {finish} mg at {time(end)}</text>\n      <zstack>\n        {path(curve+\"V56H3Z\",orange,undefined,.16)}\n        {path(curve,undefined,orange,1)}\n        <shape shape=\"circle\" width={6} height={6} color={cream} offsetX={-80} offsetY={-23.5}/>\n      </zstack>\n      <hstack><text color={cream}>Now</text><spacer/>\n        <symbol symbol=\"moon.stars.fill\" color={cream} fontSize={14}/>\n      </hstack>\n    </vstack>\n  </hstack>;\n}"
+}

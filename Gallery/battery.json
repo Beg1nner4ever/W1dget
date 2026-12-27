@@ -1,0 +1,23 @@
+{
+  "name": "Battery strip",
+  "summary": "Check your Mac’s charge and its estimated time on battery.",
+  "refreshMinutes": 15,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#1D2419"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "dataSources": [
+    {
+      "id": "mac",
+      "command": "/usr/bin/pmset -g batt | /usr/bin/awk '/%/ {match($0,/[0-9]+%/); p=substr($0,RSTART,RLENGTH-1); split($0,s,\"; \"); match($0,/[0-9]+:[0-9][0-9]/); t=substr($0,RSTART,RLENGTH); printf \"{\\\"level\\\":%d,\\\"status\\\":\\\"%s\\\",\\\"remaining\\\":\\\"%s\\\"}\\n\",p,s[2],t; found=1; exit} END {if(!found) print \"{\\\"desktop\\\":true}\"}'",
+      "purpose": "Battery level of your Mac"
+    }
+  ],
+  "script": "function render({data,family}) {\n  const small = family===\"small\", mac = data.mac;\n  const white = \"#F3F8E8\", lime = \"#CAFA62\";\n  if (!Number.isFinite(mac?.level)) return <vstack alignment=\"center\" spacing={10}>\n    <symbol symbol={mac?.desktop ? \"powerplug.fill\" : \"battery.50percent\"} color={lime} fontSize={32}/>\n    <text fontSize={18} color={white} weight=\"bold\">{mac?.desktop ? \"Plugged in\" : \"Battery\"}</text>\n    <text fontSize={14} color={white} alignment=\"center\">{mac?.desktop ? \"No battery detected\" : \"Waiting for your permission\"}</text>\n  </vstack>;\n  const level = Math.min(100,Math.max(0,mac.level));\n  const accent = level <= 15 ? \"#FF926E\" : lime;\n  const status = mac.status.trim().toLowerCase();\n  const charging = status===\"charging\", using = status===\"discharging\";\n  const label = charging ? \"Charging\" : using ? \"On battery\" : status===\"charged\" ? \"Charged\" : \"Plugged in\";\n  const [hours,minutes] = mac.remaining.split(\":\").map(Number);\n  const duration = Number.isFinite(minutes) && (hours||minutes) && (charging||using)\n    ? (hours ? hours+\"h \" : \"\")+minutes+\"m \"+(charging ? \"to full\" : \"left\") : \"\";\n  const n = small ? 12 : 20;\n  const meter = <hstack spacing={small ? 3 : 4}>\n    {Array.from({length:n},(_,i) => <path d=\"M5 0H13L8 32H0Z\" viewBox=\"0 0 13 32\"\n      width={small ? 8.5 : 12.5} height={small ? 22 : 32} color={accent} opacity={i < Math.round(n*level/100) ? 1 : .17}/>)}\n  </hstack>;\n  const amount = <text fontSize={small ? 43 : 54} weight=\"black\" color={white} lineLimit={1} minScale={.7}>{level}%</text>;\n  const source = <hstack spacing={6}>\n    <symbol symbol={using ? \"laptopcomputer\" : \"bolt.fill\"} color={accent} fontSize={15}/>\n    <text fontSize={small ? 15 : 17} weight=\"semibold\" color={white}>{label}</text>\n  </hstack>;\n  const time = duration && <text fontSize={small ? 14 : 16} color={accent} weight=\"medium\">{duration}</text>;\n  if (small) return <vstack spacing={7}>{source}{amount}{meter}{time}</vstack>;\n  return <vstack spacing={15}>{meter}\n    <hstack>{amount}<spacer/><vstack alignment=\"trailing\" spacing={6}>{source}{time}</vstack></hstack>\n  </vstack>;\n}"
+}

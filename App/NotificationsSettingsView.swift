@@ -8,7 +8,10 @@ struct NotificationsSettingsView: View {
     private let history = NotificationHistoryStore()
     @State private var preferences = WidgetNotificationPreferences()
     @State private var records: [WidgetNotificationRecord] = []
-    @State private var authorization = "Checking…"
+    @State private var isBlocked = false
+    @State private var shown = 8
+    /// Messages shown in full.
+    @State private var opened: Set<String> = []
 
     private var notificationsEnabled: Binding<Bool> {
         Binding(
@@ -31,96 +34,61 @@ struct NotificationsSettingsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section("Delivery") {
-                    Toggle("Allow widget notifications", isOn: notificationsEnabled)
-                    Toggle("Play a sound", isOn: soundEnabled)
-                        .disabled(!preferences.enabled)
-                    LabeledContent("macOS permission", value: authorization)
+        Form {
+            Section {
+                Toggle("Let widgets notify me", isOn: notificationsEnabled)
+                Toggle("Play a sound", isOn: soundEnabled).disabled(!preferences.enabled)
+                if isBlocked {
                     HStack {
-                        Text("W1dget records notification requests here. macOS permission settings determine whether they appear in Notification Center.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Label("macOS blocks W1dget's notifications.", systemImage: "bell.slash").foregroundStyle(Theme.warning)
                         Spacer()
                         Button("System Settings…", action: openSystemSettings)
                     }
                 }
+            } footer: {
+                Text("Widgets can tell you when something happens, such as a timer ending. W1dget tells you when a widget you asked for is ready.").foregroundStyle(.secondary)
             }
-            .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
-
-            HStack {
-                Text("Recent activity")
-                    .font(.headline)
-                Spacer()
-                Button("Refresh") { reload() }
-                    .controlSize(.small)
-                Button("Clear History", role: .destructive, action: clearHistory)
-                    .controlSize(.small)
-                    .disabled(records.isEmpty)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-
-            if records.isEmpty {
-                ContentUnavailableView("No Notifications Yet", systemImage: "bell.slash", description: Text("When a widget script calls notify(title, body), its request will appear here."))
-            } else {
-                List {
-                    ForEach(records) { record in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(record.title.isEmpty ? "(No title)" : record.title)
-                                    .font(.callout.weight(.medium))
-                                Spacer()
-                                Text(record.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute())
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if !record.body.isEmpty {
-                                Text(record.body)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                            }
-                            Text("Requested by a widget")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
+            Section {
+                if records.isEmpty { Text("Nothing yet.").foregroundStyle(.secondary) }
+                ForEach(records.prefix(shown)) { record in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(record.title.isEmpty ? "No title" : record.title)
+                            Spacer()
+                            Text(record.createdAt, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 3)
-                        .contextMenu {
-                            Button("Remove from History", role: .destructive) { remove([record]) }
+                        if !record.body.isEmpty {
+                            Text(record.body).font(.callout).foregroundStyle(.secondary).lineLimit(opened.contains(record.id) ? nil : 2)
                         }
                     }
-                    .onDelete { offsets in remove(offsets.map { records[$0] }) }
+                    .contentShape(Rectangle())
+                    .onTapGesture { if opened.remove(record.id) == nil { opened.insert(record.id) } }
+                    .accessibilityElement(children: .combine)
+                    .contextMenu { Button("Remove", role: .destructive) { remove([record]) } }
                 }
-                .listStyle(.inset)
+                if records.count > shown { Button("Show more") { shown += 20 }.buttonStyle(.plainLink) }
+            } header: {
+                HStack {
+                    Text("Recent")
+                    Spacer()
+                    if !records.isEmpty { Button("Clear", action: clearHistory).buttonStyle(.plainLink) }
+                }
             }
         }
-        .onAppear {
+        .formStyle(.grouped)
+        .task {
             preferences = history.preferences()
-            reload()
-            refreshAuthorization()
+            while !Task.isCancelled { await refresh(); try? await Task.sleep(for: .seconds(5)) }
         }
+        // Back from System Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await refresh() } }
     }
 
-    private func reload() {
-        records = history.records()
-    }
+    private func reload() { records = history.records() }
 
-    private func refreshAuthorization() {
-        Task {
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            let value: String
-            switch settings.authorizationStatus {
-            case .authorized, .provisional: value = "Allowed"
-            case .denied: value = "Blocked in System Settings"
-            case .notDetermined: value = "Not requested yet"
-            @unknown default: value = "Unknown"
-            }
-            authorization = value
-        }
+    private func refresh() async {
+        reload()
+        isBlocked = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
     }
 
     private func remove(_ recordsToRemove: [WidgetNotificationRecord]) {

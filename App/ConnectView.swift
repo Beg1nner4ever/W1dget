@@ -2,41 +2,42 @@ import AppKit
 import SwiftUI
 import W1dgetKit
 
-/// An AI client and how to connect it.
+/// An app that can use W1dget, and what happens when the user presses connect.
 struct AgentSetup: Identifiable {
     enum Method {
-        /// Runs in the user's shell when they press connect.
+        /// Runs in the user's shell.
         case command(String)
-        /// Opens the client, which asks the user to add the server.
+        /// Opens the app, which asks the user to add W1dget.
         case link(URL)
-        /// Nothing to automate: the text to paste, and where.
-        case paste(String, hint: String)
+        /// Adds W1dget to Claude Desktop's settings file.
+        case claudeDesktop(String)
+        /// Nothing to automate: the address to paste into the app's own settings.
+        case address(String)
     }
 
     let id: String
     let name: String
+    let blurb: String
     let method: Method
 
     static func all(endpoint: String) -> [AgentSetup] {
-        let bridge = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/w1dget-mcp").path
-        let desktop = """
-        { "mcpServers": { "w1dget": { "command": "\(bridge)", "args": ["mcp"] } } }
-        """
         var out = [
-            AgentSetup(id: "claude", name: "Claude Code", method: .command("claude mcp add --scope user --transport http w1dget \(endpoint)")),
-            AgentSetup(id: "codex", name: "Codex", method: .command("codex mcp add w1dget --url \(endpoint)")),
+            AgentSetup(id: "claude", name: "Claude Code", blurb: "Ask for widgets from any Claude Code chat.",
+                       method: .command("claude mcp add --scope user --transport http w1dget \(endpoint)")),
+            AgentSetup(id: "codex", name: "Codex", blurb: "Ask for widgets from any Codex chat.", method: .command("codex mcp add w1dget --url \(endpoint)")),
+            AgentSetup(id: "desktop", name: "Claude", blurb: "The Claude app for Mac. Restart it afterwards.",
+                       method: .claudeDesktop(Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/w1dget-mcp").path)),
         ]
         let config = Data(#"{"url":"\#(endpoint)"}"#.utf8).base64EncodedString()
         if let encoded = config.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
            let url = URL(string: "cursor://anysphere.cursor-deeplink/mcp/install?name=w1dget&config=\(encoded)") {
-            out.append(AgentSetup(id: "cursor", name: "Cursor", method: .link(url)))
+            out.append(AgentSetup(id: "cursor", name: "Cursor", blurb: "Cursor opens and asks you to confirm.", method: .link(url)))
         }
         if let encoded = #"{"name":"w1dget","type":"http","url":"\#(endpoint)"}"#.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
            let url = URL(string: "vscode:mcp/install?\(encoded)") {
-            out.append(AgentSetup(id: "vscode", name: "VS Code", method: .link(url)))
+            out.append(AgentSetup(id: "vscode", name: "VS Code", blurb: "VS Code opens and asks you to confirm.", method: .link(url)))
         }
-        out.append(AgentSetup(id: "desktop", name: "Claude Desktop", method: .paste(desktop, hint: "Claude > Settings > Developer > Edit Config, then restart Claude.")))
-        out.append(AgentSetup(id: "other", name: "Anything else", method: .paste(endpoint, hint: "Add an MCP server of type HTTP with this address. T3 Code, Windsurf and most others take it.")))
+        out.append(AgentSetup(id: "other", name: "Another app", blurb: "Copy W1dget's address and paste it where that app adds connectors.", method: .address(endpoint)))
         return out
     }
 }
@@ -44,119 +45,180 @@ struct AgentSetup: Identifiable {
 struct ConnectView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var picked = "claude"
-    @State private var result: (ok: Bool, text: String)?
-    @State private var working = false
+    @DeveloperMode private var developer
+    @State private var results: [String: (ok: Bool, text: String)] = [:]
+    @State private var working: String?
+    @State private var notFound = false
 
     var body: some View {
-        let agents = AgentSetup.all(endpoint: model.endpoint)
-        let agent = agents.first { $0.id == picked } ?? agents[0]
-        VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                Text("Connect an agent").font(Theme.font(20, .bold))
-                Spacer()
-                Button("done") { dismiss() }.buttonStyle(.bracket).keyboardShortcut(.cancelAction)
-            }
-            HStack(alignment: .top, spacing: 20) {
-                VStack(spacing: 2) {
-                    ForEach(agents) { row in
-                        let selected = row.id == agent.id
-                        Button { picked = row.id; result = nil } label: {
-                            Text(row.name)
-                                .font(Theme.font(12, selected ? .semibold : .regular))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: Theme.small))
-                                .overlay(alignment: .leading) { if selected { Theme.accent.frame(width: 3) } }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(working)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 16) {
+                Pocket(results.values.contains { $0.ok } ? .happy : .calm, width: 54)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.maker.agents.isEmpty ? "Get a helper for your widgets" : "Connect an app").font(Theme.title)
+                    Text(intro).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(width: 160)
-                Panel { setup(agent) }
             }
-            Divider()
-            seen
+            if model.maker.agents.isEmpty {
+                VStack(spacing: 0) {
+                    install(.claude, "https://claude.com/product/claude-code")
+                    Divider()
+                    install(.codex, "https://openai.com/codex/")
+                }
+                .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line) }
+                HStack {
+                    Text("Ask from another app").font(Theme.section).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("I installed one. Check again") { Task { await model.maker.locateAgents(); notFound = model.maker.agents.isEmpty } }.buttonStyle(.plainLink)
+                }
+                if notFound { Text("W1dget still can't find one. Open it once and sign in, then check again.").foregroundStyle(Theme.warning) }
+            }
+            VStack(spacing: 0) {
+                ForEach(AgentSetup.all(endpoint: model.endpoint)) { agent in
+                    if agent.id != "claude" { Divider() }
+                    row(agent)
+                }
+            }
+            .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line) }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.buttonStyle(.soft(.main)).keyboardShortcut(.defaultAction)
+            }
         }
         .padding(24)
-        .frame(width: 680)
-        .background(Theme.bg)
+        .frame(width: 560)
+        .background(Theme.canvas)
         .foregroundStyle(Theme.text)
-        .font(Theme.font(12))
+        .font(Theme.body)
+        .onDisappear { Task { await model.maker.locateAgents() } }
     }
 
-    @ViewBuilder
-    private func setup(_ agent: AgentSetup) -> some View {
-        switch agent.method {
-        case .command(let command):
-            Text("W1dget runs this once to add itself to \(agent.name):").foregroundStyle(Theme.muted)
-            CodeBlock(text: command)
-            Button(working ? "connecting" : "connect \(agent.name)") { run(command, agent) }
-                .buttonStyle(.bracket(.primary)).disabled(working)
-        case .link(let url):
-            Text("\(agent.name) opens and asks you to add W1dget.").foregroundStyle(Theme.muted)
-            Button("connect \(agent.name)") {
-                if NSWorkspace.shared.open(url) {
-                    result = (true, "Confirm in \(agent.name) to finish.")
+    private var intro: String {
+        model.maker.agents.isEmpty
+            ? "W1dget has Claude Code or Codex make the widgets you ask for. Install one and sign in. The gallery works without them."
+            : "You can already make widgets here with \(model.maker.agents.map(\.name).formatted(.list(type: .or))). Connect the apps you'd also like to ask from."
+    }
+
+    private func install(_ agent: LocalAgent, _ address: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(agent.name).font(Theme.group)
+                Text(agent == .claude ? "By Anthropic. Needs a Claude account." : "By OpenAI. Needs a ChatGPT account.").font(Theme.small).foregroundStyle(Theme.secondary)
+            }
+            Spacer()
+            Link("Get \(agent.name)", destination: URL(string: address)!).buttonStyle(.soft(.main))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func row(_ agent: AgentSetup) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name).font(Theme.group)
+                    Text(lastUsed(agent) ?? agent.blurb).font(Theme.small).foregroundStyle(Theme.secondary)
+                }
+                Spacer()
+                if working == agent.id {
+                    ProgressView().controlSize(.small)
                 } else {
-                    result = (false, "\(agent.name) isn't installed on this Mac.")
+                    Button(label(agent)) { connect(agent) }.buttonStyle(.soft).disabled(working != nil)
+                        .accessibilityLabel("\(label(agent)) \(agent.name)")
                 }
             }
-            .buttonStyle(.bracket(.primary))
-        case .paste(let text, let hint):
-            Text(hint).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-            CodeBlock(text: text)
+            if let result = results[agent.id] {
+                Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .foregroundStyle(result.ok ? Theme.accent : Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if developer {
+                switch agent.method {
+                case .command(let text), .address(let text): CodeBlock(text: text)
+                case .claudeDesktop(let path): CodeBlock(text: #"{ "mcpServers": { "w1dget": { "command": "\#(path)", "args": ["mcp"] } } }"#)
+                case .link: EmptyView()
+                }
+            }
         }
-        if let result {
-            Label(result.text, systemImage: result.ok ? "checkmark" : "exclamationmark.triangle.fill")
-                .foregroundStyle(result.ok ? Theme.accentText : Theme.danger)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func label(_ agent: AgentSetup) -> String {
+        if case .address = agent.method { return "Copy address" }
+        return "Connect"
+    }
+
+    /// When it last talked to W1dget. Says nothing about now: widgets made in this app count too.
+    private func lastUsed(_ agent: AgentSetup) -> String? {
+        (model.service.status?.clients ?? [:]).filter { AgentName.friendly($0.key) == agent.name }.values.max()
+            .map { "Last used \($0.formatted(.relative(presentation: .named)))." }
+    }
+
+    private func connect(_ agent: AgentSetup) {
+        switch agent.method {
+        case .command(let command): run(command, agent)
+        case .link(let url):
+            results[agent.id] = NSWorkspace.shared.open(url) ? (true, "Finish in \(agent.name).") : (false, "\(agent.name) isn't installed on this Mac.")
+        case .claudeDesktop(let bridge):
+            do {
+                try ClaudeDesktop.connect(bridge: bridge)
+                results[agent.id] = (true, "Connected. Quit and reopen Claude, then ask for a widget.")
+            } catch { results[agent.id] = (false, error.localizedDescription) }
+        case .address(let text):
+            copyToPasteboard(text)
+            results[agent.id] = (true, "Copied. Paste it where that app adds connectors or tools.")
         }
     }
 
     private func run(_ command: String, _ agent: AgentSetup) {
-        working = true
-        result = nil
+        working = agent.id
         Task {
             let outcome = await CommandRunner(timeout: 30).run(command)
-            working = false
+            working = nil
             switch outcome {
-            case .success:
-                result = (true, "Connected. Start a new \(agent.name) session and ask for a widget.")
+            case .success: results[agent.id] = (true, "Connected. Start a new \(agent.name) chat and ask for a widget.")
             case .failure(let error):
                 let text = error.localizedDescription
-                if text.contains("already exists") {
-                    result = (true, "\(agent.name) already has W1dget.")
+                results[agent.id] = if text.contains("already exists") {
+                    (true, "\(agent.name) already has W1dget.")
                 } else if text.contains("command not found") {
-                    result = (false, "\(agent.name) isn't installed on this Mac.")
+                    (false, "\(agent.name) isn't installed on this Mac.")
                 } else {
-                    result = (false, text)
+                    (false, developer ? text : "\(agent.name) didn't accept the connection. Open it once, then try again.")
                 }
             }
         }
     }
+}
 
-    /// Proof that a connection works: who has actually talked to the service.
-    @ViewBuilder
-    private var seen: some View {
-        let clients = (model.service.status?.clients ?? [:]).sorted { $0.value > $1.value }
-        VStack(alignment: .leading, spacing: 8) {
-            Kicker("agents seen")
-            if clients.isEmpty {
-                Text("None yet. An agent appears here the first time it connects.").foregroundStyle(Theme.muted)
-            }
-            ForEach(clients.prefix(5), id: \.key) { client in
-                HStack {
-                    Text(client.key).font(Theme.font(12, .medium))
-                    Spacer()
-                    Text(client.value.formatted(.relative(presentation: .named))).foregroundStyle(Theme.muted)
-                }
-            }
+/// Claude Desktop has no command to add a server, so this edits its settings file, leaving
+/// everything else in it alone.
+enum ClaudeDesktop {
+    struct Failure: LocalizedError { var errorDescription: String? }
+
+    static func connect(bridge: String,
+                        folder: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Claude")) throws {
+        guard FileManager.default.fileExists(atPath: folder.path) else {
+            throw Failure(errorDescription: "Claude isn't installed on this Mac, or was never opened.")
         }
+        let file = folder.appendingPathComponent("claude_desktop_config.json")
+        var root: [String: Any] = [:]
+        if let data = try? Data(contentsOf: file), !data.isEmpty {
+            guard let current = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw Failure(errorDescription: "Claude's settings file has an error in it, so W1dget left it alone.")
+            }
+            root = current
+        }
+        var servers = root["mcpServers"] as? [String: Any] ?? [:]
+        servers["w1dget"] = ["command": bridge, "args": ["mcp"]]
+        root["mcpServers"] = servers
+        // The file may hold other servers' keys, so it keeps its permissions, or gets private ones.
+        let mode = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.posixPermissions] ?? 0o600
+        try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .withoutEscapingSlashes]).write(to: file, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
     }
 }

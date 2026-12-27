@@ -1,0 +1,31 @@
+{
+  "name": "Desk garden",
+  "summary": "Water your little plant once a day to help it bloom.",
+  "refreshMinutes": 30,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#DCF2D9"
+    ],
+    "colorsDark": [
+      "#133931"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "parameters": [
+    {
+      "id": "name",
+      "title": "Plant name",
+      "type": "text",
+      "default": "Clover"
+    }
+  ],
+  "state": {
+    "garden": "0:0"
+  },
+  "dataSources": [],
+  "script": "function garden(stage, size) {\n  const height = 50 - Math.min(4,stage)*8;\n  const layer = (d, color) => <path d={d} viewBox=\"0 0 128 138\" color={color} width={size*128/138} height={size}/>;\n  function flower(x, y, scale) {\n    return <zstack width={scale} height={scale} offsetX={(x-64)*size/138} offsetY={(y-69)*size/138}>\n      <path d=\"M15 8C7 0 2 10 7 15C-1 18 5 28 12 23C14 32 25 27 22 20C32 19 29 8 22 10C25 1 15 -1 15 8Z\" viewBox=\"0 0 30 30\" width={scale} height={scale} color=\"#FF6390\"/>\n      <shape shape=\"circle\" width={scale*.31} height={scale*.31} color=\"#FFE760\"/>\n    </zstack>;\n  }\n  return <zstack>\n    {layer(\"M16 126a48 6 0 1 0 96 0a48 6 0 1 0 -96 0\",\"#27795044\")}\n    {layer(\"M62 94Q63 70 62 \"+height+\"h4Q65 70 67 94Z\",\"#42A36B\")}\n    {layer(\"M64 82Q40 52 13 61Q25 88 64 82M65 70Q76 38 114 44Q101 76 65 70\",\"#20915B\")}\n    {layer(\"M64 82Q40 52 13 61ZM65 70Q76 38 114 44Z\",\"#78C948\")}\n    {layer(\"M64 61Q60 30 28 28Q30 57 64 61Z\",\"#399B47\")}\n    {layer(\"M64 61Q60 30 28 28Z\",\"#A0D943\")}\n    {stage >= 1 && layer(\"M64 49Q85 48 94 18Q68 17 64 49Z\",\"#42B669\")}\n    {stage >= 2 && layer(\"M63 40Q44 24 48 12Q66 17 63 40Z\",\"#8AC840\")}\n    {stage >= 3 && layer(\"M62 87Q79 67 100 74Q92 91 62 87Z\",\"#7DBB38\")}\n    {stage >= 4 && flower(65,17,size*.24)}\n    {stage >= 5 && flower(26,35,size*.20)}\n    {stage >= 6 && flower(100,45,size*.23)}\n    {stage >= 7 && flower(25,70,size*.18)}\n    {layer(\"M34 88H94L87 121Q86 126 80 126H48Q42 126 41 121Z\",\"#FFAC25\")}\n    {layer(\"M39 98H89L85 117H43ZM32 86H96V94H32Z\",\"#FFDE52\")}\n    {layer(\"M50 104a2.5 3.5 0 1 0 5 0a2.5 3.5 0 1 0 -5 0M73 104a2.5 3.5 0 1 0 5 0a2.5 3.5 0 1 0 -5 0M58 107Q64 114 70 107Q64 120 58 107Z\",\"#492815\")}\n  </zstack>;\n}\n\nfunction render({ data, family, now }) {\n  const small = family === \"small\";\n  const d = new Date(now);\n  const today = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())/86400000;\n  const [last, count] = data.state.garden.split(\":\").map(Number);\n  const done = last >= today;\n  const action = {type:\"set\", key:\"garden\", value:today+\":\"+(count+1)};\n  const label = <hstack spacing={6} width={small ? 128 : 158} height={33} alignment=\"center\"\n    stroke=\"primary\" cornerRadius={17}>\n    <symbol symbol={done ? \"checkmark\" : \"drop.fill\"} fontSize={14} color=\"primary\"/>\n    <text fontSize={15} weight=\"semibold\" design=\"rounded\">{done ? \"Watered\" : \"Water me\"}</text>\n  </hstack>;\n  const water = done ? label : <button action={action}>{label}</button>;\n  if (small) return <vstack spacing={1} alignment=\"center\">{garden(count,104)}{water}</vstack>;\n  const message = count >= 7 ? \"In full bloom\" : count >= 4 ? \"First flowers\" : count ? \"New leaves\" : \"A little sprout\";\n  return <hstack spacing={22}>\n    {garden(count,138)}\n    <vstack spacing={5} width={166} alignment=\"leading\">\n      <text fontSize={27} weight=\"bold\" design=\"serif\" lineLimit={1} minScale={0.55}>{data.param.name || \"Clover\"}</text>\n      <text fontSize={15} weight=\"medium\" opacity={0.8}>{message}</text>\n      <hstack spacing={6}>\n        {Array.from({length:7},(_,i) => <symbol symbol={count > i ? \"drop.fill\" : \"drop\"} fontSize={14} color=\"primary\" opacity={count > i ? 1 : .55}/>)}\n      </hstack>\n      <spacer height={4}/>\n      {water}\n    </vstack>\n  </hstack>;\n}"
+}

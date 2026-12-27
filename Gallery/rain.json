@@ -1,0 +1,42 @@
+{
+  "name": "Umbrella?",
+  "summary": "See whether to pack an umbrella for the next six hours in London or your city.",
+  "refreshMinutes": 30,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#C7E9FF"
+    ],
+    "colorsDark": [
+      "#102B45"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "parameters": [
+    {
+      "id": "city",
+      "title": "City",
+      "type": "text",
+      "default": "London"
+    },
+    {
+      "id": "threshold",
+      "title": "Rain chance for yes (%)",
+      "type": "number",
+      "default": 40,
+      "min": 1,
+      "max": 100
+    }
+  ],
+  "dataSources": [
+    {
+      "id": "source0",
+      "script": "function load({param}) {\n  const query = encodeURIComponent(param.city.trim());\n  const place = JSON.parse(fetch(\"https://geocoding-api.open-meteo.com/v1/search?count=1&name=\"+query));\n  if (!place) throw new Error(\"No connection\");\n  const city = place.results?.[0];\n  if (!city) return {unknown:true};\n  const url = \"https://api.open-meteo.com/v1/forecast?latitude=\"+city.latitude+\"&longitude=\"+city.longitude;\n  const weather = JSON.parse(fetch(url+\"&hourly=precipitation_probability&forecast_hours=10&timeformat=unixtime\"));\n  // The probability belongs to the hour ending at this timestamp.\n  const hours = weather.hourly.time.map((t,i) => ({end:t*1000,chance:weather.hourly.precipitation_probability[i]}));\n  return {hours, city:city.name, zone:city.timezone};\n}",
+      "purpose": "The weather forecast"
+    }
+  ],
+  "script": "function umbrella(wet, size) {\n  return <zstack rotation={-13}>\n    <path width={size} height={size} viewBox=\"0 0 100 100\" stroke=\"primary\" lineWidth={3} d=\"M50 8V83C50 98 29 96 29 82\"/>\n    <path width={size} height={size} viewBox=\"0 0 100 100\" color={wet ? \"#FF7346\" : \"#2182E4\"} d=\"M4 54A46 41 0 0 1 96 54Q82 42 69 54Q50 42 31 54Q18 42 4 54Z\"/>\n    <path width={size} height={size} viewBox=\"0 0 100 100\" color={wet ? \"#FFC045\" : \"#55BAFF\"} d=\"M31 54Q32 21 50 13Q68 21 69 54Q50 42 31 54Z\"/>\n  </zstack>;\n}\n\nfunction render({data,family,now}) {\n  const small = family === \"small\";\n  const report = data.source0;\n  const hours = (report?.hours || []).filter(a => a.end > now).slice(0,6);\n  if (hours.length !== 6 || hours.some(a => !Number.isFinite(a.chance))) {\n    return <vstack alignment=\"center\" spacing={9}>{umbrella(false,62)}\n      <text weight=\"semibold\" fontSize={16} alignment=\"center\">{report?.unknown ? \"Check the city name\" : \"No forecast yet\"}</text>\n      <button action={{type:\"refresh\"}}><text width={100} height={29} stroke=\"primary\" cornerRadius={16}>Try again</text></button>\n    </vstack>;\n  }\n  const peak = Math.max(...hours.map(a => a.chance));\n  const wet = peak >= Math.max(1,Math.min(100,data.param.threshold));\n  const city = <text fontSize={15} weight=\"semibold\" lineLimit={1} minScale={.55}>{report.city}</text>;\n  const answer = <text fontSize={small ? 39 : 44} design=\"rounded\" weight=\"black\">{wet ? \"Yes\" : \"No\"}</text>;\n  const question = <text fontSize={small ? 16 : 17} weight=\"medium\">Umbrella?</text>;\n  if (small) return <vstack spacing={4}>\n    {city}\n    <hstack spacing={0}>\n      <vstack spacing={0}>{question}{answer}</vstack><spacer/>{umbrella(wet,56)}\n    </hstack>\n    <spacer/>\n    <text fontSize={14} weight=\"semibold\">{peak}% peak chance</text>\n    <text fontSize={13}>Next 6 hours</text>\n  </vstack>;\n  const time = new Intl.DateTimeFormat(\"en-GB\",{timeZone:report.zone,hour:\"2-digit\",minute:\"2-digit\",hourCycle:\"h23\"});\n  return <hstack spacing={15}>\n    <vstack spacing={2} width={110} alignment=\"leading\">\n      {question}{answer}{city}\n      <spacer height={4}/>\n      <text fontSize={14} opacity={.8}>Next 6 hours</text>\n    </vstack>\n    <vstack spacing={12} width={206}>\n      <hstack spacing={5}>{umbrella(wet,35)}<text fontSize={15} weight=\"semibold\">Chance of rain</text></hstack>\n      <hstack spacing={4}>\n        {hours.map(a => <vstack spacing={6} width={31} alignment=\"center\">\n          <text fontSize={12} weight=\"bold\" lineLimit={1} minScale={.8}>{a.chance}%</text>\n          <zstack>\n            <shape shape=\"capsule\" width={14} height={44} color=\"primary\" opacity={.12}/>\n            <shape shape=\"capsule\" width={14} height={4+.4*a.chance} offsetY={20-.2*a.chance} color=\"#198CE8\"/>\n          </zstack>\n          <text fontSize={11} weight=\"medium\" lineLimit={1} minScale={.9}>{time.format(a.end)}</text>\n        </vstack>)}\n      </hstack>\n    </vstack>\n  </hstack>;\n}"
+}

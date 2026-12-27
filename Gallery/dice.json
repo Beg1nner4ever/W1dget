@@ -1,0 +1,20 @@
+{
+  "name": "Lucky pair",
+  "summary": "Roll a pair of dice right on the desktop.",
+  "refreshMinutes": 180,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#AE1836"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "state": {
+    "roll": 25
+  },
+  "dataSources": [],
+  "script": "function die(value, angle, side) {\n  const points = [[],[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]];\n  // Punch the pips out so their silhouettes survive a desktop tint.\n  const holes = points[value].map(n => \"M\"+(19+24*(n%3))+\" \"+(26+24*Math.floor(n/3))+\"a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z\");\n  return <zstack rotation={angle}>\n    <path d=\"M3 82Q3 94 19 94H81Q97 94 97 82V85Q97 97 81 97H19Q3 97 3 85Z\" viewBox=\"0 0 100 100\" width={side} height={side} color=\"#670E26\" offsetY={2}/>\n    <path d={\"M19 3H81Q97 3 97 19V81Q97 97 81 97H19Q3 97 3 81V19Q3 3 19 3Z\"+holes.join(\"\")}\n      viewBox=\"0 0 100 100\" width={side} height={side} color=\"#FFFAE9\" fillRule=\"evenodd\"/>\n  </zstack>;\n}\n\nfunction render({data,family}) {\n  const small = family===\"small\";\n  const roll = data.state.roll;\n  const a = 1+Math.floor(roll/6), b = roll%6+1;\n  const play = <button action={{type:\"set\",key:\"roll\",value:Math.floor(Math.random()*36)}}>\n    <hstack width={small ? 136 : 112} height={35} alignment=\"center\" stroke=\"#FFFAE9\" cornerRadius={18} spacing={8}>\n      <symbol color=\"#FFFAE9\" symbol=\"arrow.clockwise\" weight=\"bold\" fontSize={15}/>\n      <text weight=\"bold\" color=\"#FFFAE9\" fontSize={16}>{small ? \"Roll again\" : \"Roll\"}</text>\n    </hstack>\n  </button>;\n  const pair = <hstack spacing={small ? 12 : 19}>\n    {die(a,-12,small ? 59 : 85)}{die(b,11,small ? 59 : 85)}\n  </hstack>;\n  const total = <text fontSize={small ? 15 : 43} weight=\"heavy\" design=\"serif\" color=\"#FFFAE9\">{small ? \"Total \"+(a+b) : a+b}</text>;\n  if (small) return <vstack alignment=\"center\" spacing={12}>{pair}{total}{play}</vstack>;\n  return <hstack spacing={24}>{pair}\n    <vstack alignment=\"center\" spacing={7}>\n      <text fontSize={15} color=\"#FFFAE9\" weight=\"medium\">{a===b ? \"Doubles!\" : \"Total\"}</text>\n      {total}{play}\n    </vstack>\n  </hstack>;\n}"
+}

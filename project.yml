@@ -15,8 +15,8 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.2"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "4"
     ENABLE_HARDENED_RUNTIME: YES
 
 packages:
@@ -32,11 +32,8 @@ targets:
     platform: macOS
     sources:
       - App
-      # Bundled as folders: samples for the app, and the brand fonts (ATSApplicationFontsPath).
-      - path: Examples
-        type: folder
-        buildPhase: resources
-      - path: Fonts
+      # Bundled as it is: the app's ready-made widgets.
+      - path: Gallery
         type: folder
         buildPhase: resources
       # The background service: launchd runs this app's own executable with `--service`.
@@ -65,11 +62,21 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
-        ATSApplicationFontsPath: Fonts
         # Only scripts/release.sh sets the key. Without it the updater stays off, so a copy you
         # built yourself is never replaced by an official one.
         SUFeedURL: https://github.com/Beg1nner4ever/W1dget/releases/latest/download/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.beg1nner.w1dget.widget
+            UTTypeDescription: W1dget widget
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [w1dget]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: W1dget widget
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.beg1nner.w1dget.widget]
         CFBundleURLTypes:
           - CFBundleURLName: w1dget
             CFBundleURLSchemes: [w1dget]

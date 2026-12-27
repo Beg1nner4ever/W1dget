@@ -1,0 +1,24 @@
+{
+  "name": "Shifting ground",
+  "summary": "See where the strongest earthquakes struck in the past 24 hours.",
+  "refreshMinutes": 30,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#101D27"
+    ]
+  },
+  "families": [
+    "small",
+    "medium",
+    "large"
+  ],
+  "dataSources": [
+    {
+      "id": "source0",
+      "script": "function load() {\n  const url = \"https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson\";\n  const events = JSON.parse(fetch(url)).features.map(({geometry,properties}) => {\n    const [lon,lat] = geometry.coordinates;\n    const {time,mag,url,place} = properties;\n    return {time,mag,url,lat,lon,place:(place || \"Offshore\").replace(/^\\d+ km [A-Z]+ of /,\"\")};\n  }).filter(e => Number.isFinite(e.mag) && e.mag >= 2.5 && e.url?.startsWith(\"https://earthquake.usgs.gov/\"));\n  return {events:events.sort((a,b) => b.mag-a.mag)};\n}",
+      "purpose": "The list of earthquakes"
+    }
+  ],
+  "script": "function map(events, width) {\n  const height = width/2;\n  const view = \"0 0 360 180\";\n  // A simplified equirectangular coastline. Coordinates are degrees from the top left.\n  const land = \"M12 25L40 19 70 21 91 15 112 20 101 29 124 39 116 44 106 45 100 56 94 61 88 60 82 68 96 76 101 82 92 81 79 73 66 64 58 51 51 38 38 29 24 33 12 30Z\"+\n    \"M98 80L116 78 132 87 145 95 137 112 124 119 114 136 115 145 106 142 106 115 99 105 93 91Z\"+\n    \"M128 30L113 15 126 7 162 9 154 22 139 30Z\"+\n    \"M170 37L183 39 190 34 202 20 211 22 207 30 221 23 250 19 274 13 304 18 323 21 349 23 359 29 345 33 338 42 323 37 310 43 314 50 302 51 296 64 286 70 289 81 280 75 277 68 268 68 259 83 251 69 238 61 232 69 222 73 214 61 209 55 198 53 187 47 179 54 171 51Z\"+\n    \"M163 73L174 55 192 53 212 59 224 76 232 79 221 93 218 109 208 124 197 124 193 111 188 100 188 94 175 94 166 84Z\"+\n    \"M293 112L309 103 319 102 325 109 333 101 335 115 329 126 322 130 310 122 294 125Z\"+\n    \"M277 88L295 91 312 92 324 96 305 98 289 95ZM349 137L357 125 355 135 347 139ZM225 106L231 102 229 114 224 117Z\";\n  return <zstack>\n    <path d=\"M0 45H360M0 90H360M0 135H360M90 0V180M180 0V180M270 0V180\" viewBox={view} stroke=\"#31444E\" lineWidth={.6} width={width} height={height}/>\n    <path d={land} viewBox={view} color=\"#7692A0\" opacity={.52} width={width} height={height}/>\n    {events.slice(0,60).reverse().map(({lat,lon,mag},i,arr) => {\n      const r = i===arr.length-1 ? 10 : mag>=4 ? 6 : 3.5;\n      return <shape shape=\"circle\" width={r} height={r} color={r===10 ? \"#FFF4CC\" : \"#FF9745\"} stroke=\"#101D27\" lineWidth={.5}\n        offsetX={lon*width/360} offsetY={-lat*width/360}/>;\n    })}\n  </zstack>;\n}\n\nfunction render({data,family,now}) {\n  const small = family===\"small\", large = family===\"large\";\n  const events = data.source0?.events?.filter(e => e.time > now-86400000);\n  const cream = \"#FFF4CC\", peach = \"#FFAC50\", pale = \"#C4D3D9\";\n  if (!events?.length) return <vstack spacing={8} alignment=\"center\">\n    <symbol symbol=\"globe.americas\" fontSize={39} color={peach}/>\n    <text color={pale} fontSize={15} alignment=\"center\">{events ? \"No quakes of 2.5 or more in the last day\" : \"Waiting for USGS\"}</text>\n    <button action={{type:\"refresh\"}}><text color={cream} width={90} height={30} stroke={pale} cornerRadius={15}>Refresh</text></button>\n  </vstack>;\n  const top = events[0];\n  const count = <text fontSize={large ? 19 : 14} weight=\"semibold\" lineLimit={1} minScale={.75} color={cream}>{events.length} {events.length===1 ? \"quake\" : \"quakes\"} · 24h</text>;\n  const peak = <text fontSize={small ? 36 : 32} weight=\"bold\" design=\"monospaced\" color={peach}>M{top.mag.toFixed(1)}</text>;\n  const region = <text fontSize={16} weight=\"medium\" color={cream} lineLimit={2} minScale={.6}>{top.place}</text>;\n  const source = <text fontSize={12} color={pale}>USGS · 2.5+</text>;\n  if (small) return <link url={top.url}><vstack spacing={6}>\n    {count}{peak}{region}<spacer/>{source}\n  </vstack></link>;\n  if (!large) return <link url={top.url}><hstack spacing={16}>\n    {map(events,182)}\n    <vstack width={134} spacing={5}>{count}{peak}{region}{source}</vstack>\n  </hstack></link>;\n  return <vstack spacing={9}>\n    <hstack>{count}<spacer/>{source}</hstack>\n    {map(events,328)}\n    {events.slice(0,4).map(e => <link url={e.url}>\n      <hstack spacing={12} height={29}>\n        <text color={peach} design=\"monospaced\" fontSize={16} weight=\"bold\">M{e.mag.toFixed(1)}</text>\n        <text fontSize={15} color={cream} lineLimit={1} minScale={.58}>{e.place}</text>\n        <spacer/>\n        <text fontSize={13} color={pale}>{new Date(e.time).toTimeString().slice(0,5)}</text>\n      </hstack>\n    </link>)}\n  </vstack>;\n}"
+}

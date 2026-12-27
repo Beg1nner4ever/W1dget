@@ -2,41 +2,51 @@
 
 # W1dget
 
-Ask your coding agent for a desktop widget and it appears on your Mac.
+Say what you want to see. Get a widget for your desktop.
 
-W1dget is a free, open source macOS app with an MCP server. Claude Code, Codex, Cursor or any
-other MCP client describes a widget, and W1dget draws it as a real macOS widget (WidgetKit), so
-it sits on the desktop and in Notification Center next to Apple's own.
+W1dget is a free, open source Mac app. Type "the weather in Paris with a chart of the next hours"
+and it makes a real macOS widget, which you add to your desktop next to Apple's own.
+Or start with one of the ready-made widgets in the gallery.
 
-The MCP server runs as a background service. You can close the app: agents stay connected and
-widgets keep updating.
+<p align="center"><img src="docs/gallery.png" alt="The W1dget gallery"></p>
+
+The work is done by an AI agent you already have: Claude Code or Codex right inside the app, or
+any app that speaks MCP. You can close W1dget; your widgets keep updating.
 
 ## Install
 
 Download [W1dget.dmg](https://github.com/Beg1nner4ever/W1dget/releases/latest/download/W1dget.dmg),
 drag W1dget into Applications and open it once. It needs macOS 14 or later and runs on Apple
-silicon and Intel. Updates install from inside the app.
+silicon and Intel. The app tells you when there is an update and installs it.
 
 The first launch adds a background item named W1dget, which macOS tells you about. You can turn
 it off in W1dget's settings or in System Settings > Login Items.
 
-## Connect an agent
+## Make a widget
 
-Click **connect agent** in the app, or run one of these:
+- **In the app.** With [Claude Code](https://claude.com/claude-code) or
+  [Codex](https://openai.com/codex) installed and signed in, type a request and press Create. It
+  runs on your own account, with W1dget's tools only, and works on that one widget.
+- **From the app you already talk to.** Choose File > Connect an App and press Connect next to
+  Claude Code, Codex, Claude, Cursor or VS Code. Then ask there: "make me a widget with...".
+- **From the gallery.** No agent needed. Most have options, such as your city.
+
+To put a widget on the desktop, right-click the desktop, choose Edit Widgets, find W1dget and drag
+in a size. The app shows the steps for each widget.
+
+Ask for a change any time ("bigger numbers, and make it blue"). W1dget keeps
+the latest 60 versions of each widget, so you can go back.
+
+## Developer mode
+
+W1dget keeps code out of sight. Turn on Settings > General > Developer mode to see and edit each
+widget's JSON, its data sources and errors, and the commands behind the Connect buttons. By hand:
 
 ```sh
 claude mcp add --scope user --transport http w1dget http://127.0.0.1:47631/mcp
 codex mcp add w1dget --url http://127.0.0.1:47631/mcp
+/Applications/W1dget.app/Contents/Helpers/w1dget-mcp mcp    # for clients that need stdio
 ```
-
-For clients that only start a command (stdio), use:
-
-```sh
-/Applications/W1dget.app/Contents/Helpers/w1dget-mcp mcp
-```
-
-Then ask for something: "make me a widget with the top Hacker News stories". To place it,
-right-click the desktop, choose Edit Widgets, find W1dget and drag in a size.
 
 ## What a widget can do
 
@@ -44,19 +54,25 @@ right-click the desktop, choose Edit Widgets, find W1dget and drag in a size.
 - Use text, images, charts, gauges, shapes, timers and buttons, from small to extra large
 - Follow light and dark mode, or always stay in one of them
 - Refresh on a schedule, or run live every few seconds while the display is on
-- Have variants, such as one weather widget for several cities
+- Have options you change in a form, and several sets of them, such as one per city
 
-[Examples](Examples) has complete ones.
+The files in [Gallery](Gallery) are complete examples.
 
 ## Safety
 
 - The server listens on 127.0.0.1 only and refuses requests that come from web pages.
-- A shell command runs only after you have read that exact text in the app and allowed it. If an
-  agent changes the command, you are asked again.
+- A shell command runs only after you have seen that exact text in the app and allowed it. If the
+  command changes, you are asked again. Settings > Permissions lists what is allowed and lets you
+  take it back.
+- A widget someone sends you does nothing until you add it. The app first tells you which websites
+  it names and whether it wants to run commands or use your keys.
+- A widget's scripts can't use W1dget's own tools or read what other widgets have stored.
+- Stopping a request takes back what it had saved, unless you changed the widget meanwhile.
 - API keys are stored in the macOS Keychain. Agents see their names, never their values, and the
   widget process never receives them.
 
-An allowed command runs as you, with your permissions. Allow only what you understand.
+An allowed command runs as you: it can read or change your files and go online. A widget's script
+can contact any website. Allow and add only what you trust.
 
 ## How it works
 
@@ -82,12 +98,10 @@ Copies you build yourself don't update on their own.
 
 W1dget is built on the engine of [WidgetForge](https://github.com/PycKamil/WidgetForge) by Kamil
 Pyć (MIT). Its spec format, renderer and MCP tools come from there. W1dget adds the background
-service, the per-widget light or dark setting, refresh buttons that also run commands, a scheduler
-that sleeps until something is due, and a new app.
+service, making widgets inside the app, a scheduler that sleeps until something is due, an original
+gallery and a new app.
 
 Updates use [Sparkle](https://sparkle-project.org) (MIT).
-
-The typeface is IBM Plex Mono (SIL Open Font License, see `Fonts/OFL.txt`).
 
 ## License
 
