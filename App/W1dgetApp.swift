@@ -11,6 +11,10 @@ struct W1dgetApp: App {
             RootView()
                 .environment(model)
                 .frame(minWidth: 860, minHeight: 560)
+                .task {
+                    model.start()
+                    updates.start()
+                }
                 .onOpenURL { url in
                     // Links tapped in a widget arrive here; pass on the ones that aren't ours.
                     if !model.open(url) { NSWorkspace.shared.open(url) }

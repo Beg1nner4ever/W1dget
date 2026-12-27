@@ -47,6 +47,8 @@ enum WidgetRegistrationRepair {
 
     @discardableResult
     fileprivate static func run(_ launchPath: String, _ args: String...) -> String {
+        // Waiting for a process runs the main run loop, so other work would start in the middle.
+        assert(!Thread.isMainThread, "run commands off the main thread")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: launchPath)
         p.arguments = args

@@ -6,10 +6,17 @@ import Sparkle
 final class Updates {
     private let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
     let isAvailable: Bool
+    private var started = false
 
     init() {
         isAvailable = !(Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? "").isEmpty
-        if isAvailable { controller.startUpdater() }
+    }
+
+    /// Called once the window is up, because Sparkle may open a window of its own right away.
+    func start() {
+        guard isAvailable, !started else { return }
+        started = true
+        controller.startUpdater()
     }
 
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }

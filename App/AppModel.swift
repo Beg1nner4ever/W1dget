@@ -33,6 +33,7 @@ final class AppModel {
     private(set) var extensionProblem: ExtensionProblem?
     private(set) var isRepairing = false
     private var triedRepair = false
+    private var started = false
     private var watchers: [DirectoryWatcher] = []
 
     init() {
@@ -45,6 +46,13 @@ final class AppModel {
             DirectoryWatcher(store.cacheDirectory, coalesce: 0.2) { [weak self] in self?.dataChanged() },
             DirectoryWatcher(store.root, coalesce: 0.2) { [weak self] in self?.service.refresh() },
         ].compactMap { $0 }
+    }
+
+    /// Called once the window is up. SwiftUI creates the model in the middle of its first update,
+    /// where anything that can run the main run loop, such as waiting for a process, may crash.
+    func start() {
+        guard !started else { return }
+        started = true
         service.startIfNeeded()
         checkExtension()
     }
@@ -247,7 +255,14 @@ final class AppModel {
     // MARK: Widget extension
 
     func checkExtension() {
-        let problem = store.extensionProblem(extensionExecutable: WidgetExtension.executable, runningSince: WidgetExtensionProcess.launchDate())
+        Task {
+            let launched = await Task.detached { WidgetExtensionProcess.launchDate() }.value
+            extensionChecked(runningSince: launched)
+        }
+    }
+
+    private func extensionChecked(runningSince launched: Date?) {
+        let problem = store.extensionProblem(extensionExecutable: WidgetExtension.executable, runningSince: launched)
         // Not serving is almost always a stale copy macOS remembers: fix it once without asking.
         if case .notServing = problem, !triedRepair {
             triedRepair = true
@@ -261,8 +276,10 @@ final class AppModel {
         guard !isRepairing else { return }
         isRepairing = true
         Task {
-            await Task.detached { _ = WidgetRegistrationRepair.repairIfStale() }.value
-            WidgetExtensionProcess.terminate()
+            await Task.detached {
+                WidgetRegistrationRepair.repairIfStale()
+                WidgetExtensionProcess.terminate()
+            }.value
             reloadDesktop()
             try? await Task.sleep(for: .seconds(4))
             isRepairing = false
