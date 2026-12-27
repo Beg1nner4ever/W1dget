@@ -79,7 +79,9 @@ W1dget has its own look, unrelated to beg1nner's. Colors and type are in `App/Th
 `WidgetMaker` runs the user's own `claude` or `codex` without a window. `LocalAgent` holds the
 arguments. They must keep the agent to W1dget's tools: no shell, files, browser or other
 connectors. After changing them, ask the agent to list every tool it has. `ToolScope` in the address
-keeps each run to its one widget; the server enforces it.
+keeps each run to its one widget; the server enforces it. What a run saved is in its
+`JobRecord`, written by the service under a lock; stopping, undoing and the job row rely on that and
+never on what the agent prints.
 
 ## License
 
