@@ -1,0 +1,30 @@
+{
+  "name": "Moon tonight",
+  "summary": "See how much of the moon is lit and follow its next seven nights.",
+  "refreshMinutes": 60,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#091428"
+    ]
+  },
+  "families": [
+    "small",
+    "medium",
+    "large"
+  ],
+  "parameters": [
+    {
+      "id": "hemisphere",
+      "title": "Hemisphere",
+      "type": "choice",
+      "default": "North",
+      "options": [
+        "North",
+        "South"
+      ]
+    }
+  ],
+  "dataSources": [],
+  "script": "// Approximate lunar elongation, including the main solar and lunar corrections.\nfunction phase(time) {\n  const d = time / 86400000 - 10957.5;\n  const rad = Math.PI / 180;\n  const D = (297.8502 + 12.1907491 * d) * rad;\n  const M = (357.5291 + 0.9856003 * d) * rad;\n  const L = (134.9634 + 13.064993 * d) * rad;\n  const sin = Math.sin;\n  const correction = 6.289*sin(L) - 2.1*sin(M) + 1.274*sin(2*D-L)\n    + 0.658*sin(2*D) + 0.214*sin(2*L) + 0.11*sin(D);\n  const angle = D + rad * correction;\n  return { lit: (1 - Math.cos(angle)) / 2, waxing: sin(angle) >= 0 };\n}\n\nfunction disc(time, size, south) {\n  const { lit, waxing } = phase(time);\n  // Project the terminator onto the disc as half an ellipse.\n  const limb = [];\n  const edge = [];\n  for (let i = 0; i <= 48; i++) {\n    const a = i * Math.PI / 48;\n    const x = 49 * Math.sin(a) * (waxing ? 1 : -1);\n    const y = 50 - 49 * Math.cos(a);\n    limb.push([50 + x, y]);\n    edge.unshift([50 + x * (1 - 2*lit), y]);\n  }\n  const d = \"M\" + limb.concat(edge).map(([x,y]) => x.toFixed(2)+\" \"+y.toFixed(2)).join(\"L\") + \"Z\";\n  return <zstack rotation={south ? 180 : 0}>\n    <shape shape=\"circle\" width={size} height={size} color=\"#6D8ED1\" opacity={.28} stroke=\"#F0F6FF\" lineWidth={1}/>\n    <path d={d} width={size} height={size} viewBox=\"0 0 100 100\" color=\"#FFF4D8\"/>\n    {size > 60 && <path viewBox=\"0 0 100 100\" width={size} height={size} color=\"#102146\" opacity={0.14}\n      d=\"M22 18Q38 6 46 21T64 26Q84 16 80 37T56 47Q47 41 37 53T15 45Q8 31 22 18ZM54 63a10 9 0 1 0 20 0a10 9 0 1 0 -20 0ZM24 69a6 7 0 1 0 12 0a6 7 0 1 0 -12 0ZM49 82a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z\"/>}\n  </zstack>;\n}\n\nfunction render({ data, now, family }) {\n  const small = family === \"small\", large = family === \"large\";\n  const south = data.param.hemisphere === \"South\";\n  const {lit, waxing} = phase(now);\n  const name = lit < .01 ? \"New moon\" : lit > .99 ? \"Full moon\" :\n    Math.abs(lit-.5) < .045 ? (waxing ? \"First quarter\" : \"Last quarter\") :\n    (waxing ? \"Waxing \" : \"Waning \") + (lit > .5 ? \"gibbous\" : \"crescent\");\n  const sky = <zstack>\n    <path width={136} height={small ? 88 : 136} viewBox=\"0 0 136 100\" color=\"#D7E2FF\"\n      d=\"M13 18l1 5 5 1-5 1-1 5-1-5-5-1 5-1ZM118 68l2 6 5 1-5 1-2 6-1-6-5-1 5-1ZM125 19h2v2h-2ZM16 81h2v2h-2ZM131 47h2v2h-2ZM4 55h2v2h-2Z\"/>\n    {disc(now, small ? 81 : 105, south)}\n  </zstack>;\n  const title = <text fontSize={small ? 16 : 21} lineLimit={1} minScale={0.76} design=\"serif\" weight=\"semibold\" color=\"#FFF4D8\">{name}</text>;\n  const amount = <text fontSize={small ? 13 : 16} color=\"#B5C9F0\">{Math.round(lit*100)}% lit</text>;\n  if (small) return <vstack alignment=\"center\" spacing={5}>{sky}{title}{amount}</vstack>;\n  const week = n => <hstack spacing={large ? 0 : 7}>\n    {Array.from({ length: 7 }, (_,i) => {\n      const t = new Date(now);\n      t.setDate(t.getDate()+n+i);\n      return <vstack alignment=\"center\" spacing={4} width={large ? 47 : 19}>\n        {disc(t, large ? 30 : 18, south)}\n        <text color=\"#CEDAF2\" lineLimit={1} minScale={.9} fontSize={large ? 14 : 12}>{t.getDate()}</text>\n      </vstack>;\n    })}\n  </hstack>;\n  const hero = <hstack spacing={17}>{sky}\n    <vstack spacing={6} fillWidth>\n      {title}{amount}\n      {!large && <spacer height={4}/>}\n      {!large && week(1)}\n    </vstack>\n  </hstack>;\n  if (!large) return hero;\n  return <vstack spacing={9}>{hero}\n    <text fontSize={15} weight=\"semibold\" color=\"#CEDAF2\">Next three weeks</text>\n    {week(1)}{week(8)}{week(15)}\n  </vstack>;\n}"
+}

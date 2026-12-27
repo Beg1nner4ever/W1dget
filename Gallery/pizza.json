@@ -1,0 +1,54 @@
+{
+  "name": "Pizza night",
+  "summary": "Tap to scale the dough for one pizza or a whole table.",
+  "refreshMinutes": 180,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#FFE683"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "parameters": [
+    {
+      "id": "weight",
+      "title": "Dough per pizza (g)",
+      "type": "number",
+      "default": 260,
+      "min": 80,
+      "max": 900
+    },
+    {
+      "id": "water",
+      "title": "Water as % of flour",
+      "type": "number",
+      "default": 65,
+      "min": 35,
+      "max": 100
+    },
+    {
+      "id": "salt",
+      "title": "Salt as % of flour",
+      "type": "number",
+      "default": 2.5,
+      "min": 0,
+      "max": 6
+    },
+    {
+      "id": "yeast",
+      "title": "Instant yeast as % of flour",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 5
+    }
+  ],
+  "state": {
+    "count": 2
+  },
+  "dataSources": [],
+  "script": "function pizza(size) {\n  const part = (d,color) => <path viewBox=\"0 0 100 100\" width={size} height={size} d={d} color={color}/>;\n  return <zstack rotation={-12}>\n    {part(\"M3 42A47 47 0 1 0 97 42Q49 15 3 42Z\",\"#C6631A\")}\n    {part(\"M50 2A47 47 0 1 0 97 49L50 49Z\",\"#ED9030\")}\n    {part(\"M44 11A39 39 0 1 0 87 55H44Z\",\"#DA3823\")}\n    {part(\"M41 14Q16 17 14 42T35 81Q66 97 84 57H41Z\",\"#FFCB55\")}\n    {part(\"M56 2Q90 5 98 42H56Z\",\"#EB8B29\")}\n    {part(\"M60 11Q82 15 88 38H60Z\",\"#E43F20\")}\n    {part(\"M60 16Q79 18 84 38H60Z\",\"#FFCF55\")}\n    {part(\"M21 36a8 8 0 1 0 16 0a8 8 0 1 0 -16 0M30 66a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M56 68a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M63 28a6 6 0 1 0 12 0a6 6 0 1 0 -12 0\",\"#D72F20\")}\n    {part(\"M33 53q-13 3-13 -8q11 -2 13 8M51 71q-4 12 8 9q0 -9 -8 -9M40 27q-11 -1 -7 -8q9 0 7 8\",\"#228548\")}\n  </zstack>;\n}\n\nfunction render({data,family}) {\n  const small = family === \"small\";\n  const {count} = data.state;\n  const clamp = (n,min,max) => Math.min(max,Math.max(min,n));\n  const {weight,water,salt,yeast} = data.param;\n  const ratios = [100,clamp(water,35,100),clamp(salt,0,6),clamp(yeast,0,5)];\n  const total = count * clamp(weight,80,900);\n  const factor = total / ratios.reduce((a,b) => a+b);\n  const ink = \"#45220F\";\n  const adjust = (sign) => <button label={sign===\"plus\" ? \"One more\" : \"One less\"} action={{type:sign===\"plus\" ? \"increment\" : \"decrement\",key:\"count\",minValue:1,maxValue:24}}>\n    <symbol symbol={sign} fontSize={15} weight=\"bold\" color={ink} width={30} height={30} stroke={ink} cornerRadius={15}/>\n  </button>;\n  const controls = <hstack spacing={5}>\n    {adjust(\"minus\")}\n    <text fontSize={small ? 14 : 16} color={ink} weight=\"bold\" width={small ? 68 : 82}>{count} {count===1 ? \"pizza\" : \"pizzas\"}</text>\n    {adjust(\"plus\")}\n  </hstack>;\n  const recipe = <vstack spacing={small ? 4 : 7} width={small ? 138 : 156}>\n    {[\"Flour\",\"Water\",\"Salt\",small ? \"Dry yeast\" : \"Instant yeast\"].map((item,i) => <hstack spacing={2}>\n      <text color={ink} fontSize={small ? 14 : 17} weight=\"medium\">{item}</text>\n      <spacer/>\n      <text color={ink} fontSize={small ? 14 : 17} design=\"rounded\" weight=\"bold\">{Number((ratios[i]*factor).toFixed(i===3 ? 1 : 0))} g</text>\n    </hstack>)}\n  </vstack>;\n  if (small) return <vstack spacing={8}>{controls}<shape height={1} fillWidth color={ink} opacity={.35}/>{recipe}</vstack>;\n  return <hstack spacing={20}>\n    <vstack alignment=\"center\" spacing={7}>{pizza(94)}{controls}</vstack>\n    {recipe}\n  </hstack>;\n}"
+}

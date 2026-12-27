@@ -26,6 +26,7 @@ public final class WidgetEngine {
     private let version: String
     private let isPaused: () -> Bool
     private let statusNote: @Sendable () async -> String?
+    private let needsPermission: (WidgetDocument) -> Void
     private let reload: (Reload) -> Void
 
     private var documents: [WidgetDocument] = []
@@ -43,11 +44,13 @@ public final class WidgetEngine {
     /// - Parameters:
     ///   - drawing: how previews are drawn; see `Drawing` for why the service needs `.helper`.
     ///   - isPaused: true while live widgets needn't update (the display is asleep).
+    ///   - needsPermission: an agent saved a widget with a command the user hasn't allowed yet.
     ///   - reload: asks WidgetKit to redraw the desktop widgets.
     public init(store: SpecStore, approvals: CommandApprovals = CommandApprovals(), resolver: DataResolver? = nil,
                 drawing: Drawing = .inProcess,
                 version: String = WidgetMCPServer.version, isPaused: @escaping () -> Bool = { false },
-                statusNote: @escaping @Sendable () async -> String? = { nil }, reload: @escaping (Reload) -> Void) {
+                statusNote: @escaping @Sendable () async -> String? = { nil },
+                needsPermission: @escaping (WidgetDocument) -> Void = { _ in }, reload: @escaping (Reload) -> Void) {
         self.store = store
         self.approvals = approvals
         self.resolver = resolver ?? .withApprovedCommands(approvals)
@@ -55,6 +58,7 @@ public final class WidgetEngine {
         self.version = version
         self.isPaused = isPaused
         self.statusNote = statusNote
+        self.needsPermission = needsPermission
         self.reload = reload
         status = ServiceStatus(version: version)
     }
@@ -154,6 +158,7 @@ public final class WidgetEngine {
         documents = store.list()
         reload(.now)
         if let id, let doc = documents.first(where: { $0.id == id }) {
+            if !approvals.pending(in: doc.spec).isEmpty { needsPermission(doc) }
             for instance in doc.instances { await run(.refresh, for: instance) }
         }
         reschedule()
@@ -244,7 +249,7 @@ public final class WidgetEngine {
         }
         running.insert(id)
         lastRun[id] = Date()
-        let fresh = await resolver.resolve(spec, storedState: store.loadState(id), parameters: instance.parameterValues)
+        let fresh = await resolver.owned(by: instance.document.id, in: store).resolve(spec, storedState: store.loadState(id), parameters: instance.parameterValues)
         running.remove(id)
 
         let live = instance.spec.effectiveLiveSeconds != nil

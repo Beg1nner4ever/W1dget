@@ -1,0 +1,127 @@
+[
+  {
+    "id": "plant",
+    "category": "Play",
+    "blurb": "Grow a flower one drop at a time.",
+    "size": "medium",
+    "tint": "#3BB579",
+    "prompt": "Put a little plant on my desk that grows a new leaf or flower every day I water it."
+  },
+  {
+    "id": "moon",
+    "category": "Outside",
+    "blurb": "A pocket lunar atlas that works offline.",
+    "size": "medium",
+    "tint": "#8DAAF8",
+    "prompt": "Draw tonight’s moon and show me how it will look for the next week, even offline."
+  },
+  {
+    "id": "palette",
+    "category": "Play",
+    "blurb": "A tiny print studio with color codes.",
+    "size": "medium",
+    "tint": "#1E54D7",
+    "prompt": "Design a little abstract print and let me shuffle it to find a color palette. Show the color codes next to it."
+  },
+  {
+    "id": "rain",
+    "category": "Outside",
+    "blurb": "A yes or no, then six hours of rain chances.",
+    "size": "medium",
+    "tint": "#2F89E9",
+    "prompt": "Tell me if I should take an umbrella in London and show the next six hours of rain chances."
+  },
+  {
+    "id": "year",
+    "category": "Every day",
+    "blurb": "One dot a day, including leap day.",
+    "size": "large",
+    "tint": "#FF5539",
+    "prompt": "Give me a minimalist poster of the year with a dot for every day and a highlight on today."
+  },
+  {
+    "id": "clocks",
+    "category": "Every day",
+    "blurb": "Three clocks that find a time to meet.",
+    "size": "medium",
+    "tint": "#52D4B2",
+    "prompt": "Find the next stretch of shared working hours for New York, London and Berlin. Account for daylight saving and weekends."
+  },
+  {
+    "id": "pizza",
+    "category": "Every day",
+    "blurb": "A dough recipe that grows with the guest list.",
+    "size": "medium",
+    "tint": "#F45945",
+    "prompt": "Make me a pizza dough calculator. Let me change the number of pizzas and set the dough weight and water percentage."
+  },
+  {
+    "id": "habit",
+    "category": "Every day",
+    "blurb": "A punch card for a habit you want to keep.",
+    "size": "large",
+    "tint": "#FF6FAD",
+    "prompt": "Make a pink weekly habit card where I can check off each day I read. Show four weeks on the big one."
+  },
+  {
+    "id": "quakes",
+    "category": "Curious",
+    "blurb": "A day of earthquakes mapped across the globe.",
+    "size": "large",
+    "tint": "#FFAC50",
+    "prompt": "Map magnitude 2.5 and up earthquakes from USGS over the last day. Give me the strongest ones and links to their reports."
+  },
+  {
+    "id": "blooming",
+    "category": "Play",
+    "blurb": "Can you get the whole garden to bloom?",
+    "size": "medium",
+    "tint": "#FFCA3E",
+    "prompt": "Give me a new little puzzle every day. Tapping one flower should change the ones next to it, and I want to open all nine."
+  },
+  {
+    "id": "coffee",
+    "category": "Every day",
+    "blurb": "See how a cup now could change bedtime.",
+    "size": "medium",
+    "tint": "#DD9051",
+    "prompt": "Show an estimate of my remaining caffeine, with a button for a coffee and a curve to bedtime. Let me adjust the dose and half-life."
+  },
+  {
+    "id": "dice",
+    "category": "Play",
+    "blurb": "Two dice, one tap, no missing pieces.",
+    "size": "small",
+    "tint": "#F14252",
+    "prompt": "I keep losing the dice for my board games. Put a pair on my desktop and let me roll them together."
+  },
+  {
+    "id": "storage",
+    "category": "Your Mac",
+    "blurb": "A dial for free space on your startup disk.",
+    "size": "small",
+    "tint": "#369CF2",
+    "prompt": "Show me available and used disk space in GB with a dial. Read the startup disk using df.",
+    "sample": {
+      "mac": {
+        "total": 994.6,
+        "free": 318.2
+      }
+    }
+  },
+  {
+    "id": "battery",
+    "category": "Your Mac",
+    "blurb": "A power meter with time left or time to full.",
+    "size": "medium",
+    "tint": "#C5F434",
+    "prompt": "Give my MacBook a big striped battery meter and show charging status and time remaining with pmset.",
+    "sample": {
+      "mac": {
+        "level": 78,
+        "status": "discharging",
+        "remaining": "4:12"
+      }
+    }
+  }
+]

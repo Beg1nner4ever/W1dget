@@ -1255,27 +1255,36 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// Every spec in the repo's `Examples/` folder. The app bundles that folder and offers some of
-/// them as samples, so a broken example would reach users.
-@Suite struct ExampleSpecTests {
-    static let examplesDir = URL(fileURLWithPath: #filePath)
+/// Every ready-made widget in the repo's `Gallery/` folder, which the app bundles.
+@Suite struct GalleryTests {
+    static let folder = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Examples")
+        .appendingPathComponent("Gallery")
 
-    static let files: [URL] = ((try? FileManager.default.contentsOfDirectory(at: examplesDir, includingPropertiesForKeys: nil)) ?? [])
-        .filter { $0.pathExtension == "json" }
+    static let files: [URL] = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+        .filter { $0.pathExtension == "json" && $0.lastPathComponent != "catalog.json" }
         .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-    @Test func examplesExist() {
-        #expect(Self.files.count >= 4, "No examples found in \(Self.examplesDir.path)")
+    @Test func catalogMatchesTheFiles() throws {
+        let catalog = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: Self.folder.appendingPathComponent("catalog.json"))) as? [[String: Any]])
+        #expect(catalog.compactMap { $0["id"] as? String }.sorted() == Self.files.map { $0.deletingPathExtension().lastPathComponent })
+        for entry in catalog {
+            let id = try #require(entry["id"] as? String)
+            let spec = try JSONDecoder().decode(WidgetSpec.self, from: Data(contentsOf: Self.folder.appendingPathComponent("\(id).json")))
+            #expect(spec.supportedFamilies.map(\.rawValue).contains(entry["size"] as? String ?? ""), "\(id): wrong size")
+            // People decide from the purpose whether to allow a command, and see sample values until then.
+            for source in spec.dataSources where source.isCommand {
+                #expect(!source.purpose.isEmpty && (entry["sample"] as? [String: Any])?[source.id] != nil, "\(id): \(source.id)")
+            }
+        }
     }
 
     @Test(arguments: files)
-    func exampleDecodesAndRenders(_ url: URL) async throws {
+    func decodesAndRenders(_ url: URL) async throws {
         let spec = try JSONDecoder().decode(WidgetSpec.self, from: Data(contentsOf: url))
         #expect(!spec.supportedFamilies.isEmpty, "\(url.lastPathComponent) has no sizes")
         // Without data (no network in tests), a script must still run and handle missing data.
-        let context = DataContext.empty.withState(defaults: spec.state, stored: nil)
+        let context = DataContext.empty.withState(defaults: spec.state, stored: nil).withParameters(spec.parameterValues())
         let output = ScriptEngine.apply(spec, context: context)
         #expect(output.context.errors[ScriptEngine.errorKey] == nil,
                 "\(url.lastPathComponent): \(output.context.errors[ScriptEngine.errorKey] ?? "")")
@@ -1374,6 +1383,86 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         let out = ScriptEngine.apply(WidgetSpec(name: "x", layouts: [], script: "function render({ data }) { return <text>{data.param.city}</text> }"),
                                      context: ctx)
         #expect(out.spec.layouts.first?.nodes.contains { $0.text == "Kraków" } == true)
+    }
+
+    @Test func scriptsThatDrawTheTimeAreDrawnAhead() throws {
+        func ahead(_ text: String, minutes: Double = 15) -> [(date: Date, output: ScriptEngine.Output)] {
+            let start = Date(timeIntervalSince1970: 90)
+            return ScriptEngine.upcoming(WidgetSpec(name: "x", layouts: [], script: "function render({ now }) { return <text>{\(text)}</text> }"),
+                                         context: .empty, from: start, until: start.addingTimeInterval(minutes * 60))
+        }
+        let clock = ahead("Math.floor(now / 60000)")
+        #expect(clock.map(\.date.timeIntervalSince1970) == (2..<17).map { Double($0) * 60 })
+        #expect(clock.last?.output.spec.layouts.first?.nodes.contains { $0.text == "16" } == true)
+        // Longer than an hour: the caller comes back for the rest.
+        #expect(ahead("Math.floor(now / 60000)", minutes: 180).count == 60)
+        // A countdown that ends within the first minute.
+        #expect(ahead("now >= 120000 ? 'done' : 'soon'").first?.date.timeIntervalSince1970 == 120)
+        // Something that changes once a day is drawn at that moment only.
+        #expect(ahead("Math.floor(now / 86400000)", minutes: 1440).map(\.date.timeIntervalSince1970) == [86400])
+        #expect(ahead("'still'").isEmpty && ahead("Math.random()").isEmpty)
+    }
+
+    @Test func scopedRunsOnlyReachTheirOwnWidget() async throws {
+        let (store, dir) = tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = WidgetMCPServer(store: store)
+        let mine = WidgetDocument(prompts: [], spec: WidgetSpec(name: "Mine", layouts: [], script: "function render() { return <text>a</text> }"))
+        var other = mine
+        other.id = UUID()
+        other.spec.name = "Other"
+        try store.save(mine)
+        try store.save(other)
+        let spec = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(mine.spec)) as? [String: Any])
+
+        let change = try #require(ToolScope(path: ToolScope(job: "a", widget: mine.id).address("/mcp")))
+        #expect(change.widget == mine.id)
+        _ = try await server.callTool("get_widget", ["id": mine.id.uuidString], scope: change)
+        let list = try await server.callTool("list_widgets", [:], scope: change)
+        #expect(!"\(list.content)".contains("Other"))
+        for (tool, args) in [("get_widget", ["id": other.id.uuidString]), ("update_widget", ["id": other.id.uuidString, "spec": spec]),
+                             ("create_widget", ["spec": spec]), ("delete_widget", ["id": mine.id.uuidString]),
+                             ("sample_data_source", ["command": "date"])] as [(String, [String: Any])] {
+            await #expect(throws: WidgetMCPServer.ToolError.self) { try await server.callTool(tool, args, scope: change) }
+        }
+
+        // A new widget: one, and then only that one.
+        let make = ToolScope(job: "b", widget: nil)
+        await #expect(throws: WidgetMCPServer.ToolError.self) { try await server.callTool("get_widget", ["id": mine.id.uuidString], scope: make) }
+        _ = try await server.callTool("create_widget", ["spec": spec], scope: make)
+        #expect(store.list().count == 3)
+        await #expect(throws: WidgetMCPServer.ToolError.self) { try await server.callTool("create_widget", ["spec": spec], scope: make) }
+        // An unreadable id never means "everything".
+        #expect(ToolScope(path: "/mcp?job=c&widget=x")?.widget != nil)
+        #expect(ToolScope(path: "/mcp") == nil)
+    }
+
+    @Test func widgetsCannotUseTheirOwnServer() async {
+        let server = MCPHTTPServer(mcp: WidgetMCPServer(store: SpecStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))))
+        let ping = Data(#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.utf8)
+        let normal = await server.route(HTTPRequest(method: "POST", path: "/mcp", headers: [:], body: ping))
+        let widget = await server.route(HTTPRequest(method: "POST", path: "/mcp", headers: ["x-w1dget-widget": "1"], body: ping))
+        #expect(normal.status == 200 && widget.status == 403)
+    }
+
+    @Test func approvalsCanBeListedAndTakenBack() throws {
+        let name = "w1dget.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let approvals = CommandApprovals(defaults: defaults)
+        approvals.approve("date")
+        approvals.approve("uptime")
+        #expect(Set(approvals.all().compactMap(\.command)) == ["date", "uptime"])
+        approvals.revoke("date")
+        #expect(approvals.all().map(\.command) == ["uptime"] && !approvals.isApproved("date"))
+        // Characters that could hide what runs are spelled out.
+        #expect(CommandApprovals.readable("a\u{202E}b\n\tc") == "a⟨U+202E⟩b\n\tc")
+    }
+
+    @Test func numbersKnowTheirBounds() throws {
+        let p = try JSONDecoder().decode(WidgetParameter.self, from: Data(#"{"id":"n","type":"number","default":5,"min":1,"max":9}"#.utf8))
+        #expect(p.allows(9) && !p.allows(9.5) && !p.allows(0))
+        #expect(WidgetParameter(id: "n", type: .number, min: 3, max: 1).problem != nil)
     }
 
     @Test func variantsKeepTheirOwnStateAndData() throws {

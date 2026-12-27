@@ -12,6 +12,7 @@ struct W1dgetApp: App {
                 .environment(model)
                 .frame(minWidth: 860, minHeight: 560)
                 .task {
+                    delegate.model = model
                     model.start()
                     updates.start()
                 }
@@ -21,7 +22,6 @@ struct W1dgetApp: App {
                 }
         }
         .defaultSize(width: 1120, height: 740)
-        .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             W1dgetCommands(model: model)
             if updates.isAvailable {
@@ -30,23 +30,21 @@ struct W1dgetApp: App {
         }
 
         Settings {
-            SettingsView(updates: updates).environment(model)
+            SettingsView(updates: updates).environment(model).tint(Theme.accent)
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// `open -a W1dget --args -look dark` checks a look without changing the Mac's.
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        switch UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["look"] as? String {
-        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-        case "light": NSApp.appearance = NSAppearance(named: .aqua)
-        default: break
-        }
-    }
+    weak var model: AppModel?
 
-    /// The background service keeps widgets and agents going, so the app needn't linger.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillFinishLaunching(_ notification: Notification) { AppLook.current.apply() }
+
+    /// The background service keeps widgets and agents going, so the app needn't linger, unless
+    /// it is still having a widget made.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { model?.maker.isWorking != true }
+
+    func applicationWillTerminate(_ notification: Notification) { model?.quit() }
 }
 
 struct W1dgetCommands: Commands {
@@ -54,27 +52,29 @@ struct W1dgetCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Connect an Agent…") { model.showsConnect = true }
-                .keyboardShortcut("n")
-            Button("Import from WidgetForge…") { Task { await model.importFromWidgetForge() } }
+            Button("New Widget") { model.place = .widgets; model.search = ""; model.wantsComposer = true }.keyboardShortcut("n")
+            Button("Open Widget File…") { model.openFile() }.keyboardShortcut("o")
+            Divider()
+            Button("Connect an App…") { model.showsConnect = true }
+        }
+        CommandGroup(before: .sidebar) {
+            Button("My Widgets") { model.place = .widgets }.keyboardShortcut("1")
+            Button("Gallery") { model.place = .gallery }.keyboardShortcut("2")
+            Divider()
         }
         CommandMenu("Widget") {
-            Button("All Widgets") { model.selection = nil }
-                .keyboardShortcut("[")
-                .disabled(model.selection == nil)
-            Button(model.selection == nil ? "Refresh All" : "Refresh") {
-                if let instance = model.selectedInstance { model.fetch(instance.id) } else { model.fetchAll() }
-            }
-            .keyboardShortcut("r")
-            .disabled(model.documents.isEmpty)
-            Menu("Add Sample") {
-                ForEach(SampleWidget.all) { sample in
-                    Button(sample.spec.name) { model.add(sample) }
-                }
-            }
+            Button("Back") { model.selection = nil }.keyboardShortcut("[").disabled(model.selection == nil)
+            Button("Refresh All") { model.fetchAll() }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.documents.isEmpty)
+            Button("Refresh") { if let instance = model.selectedInstance { model.fetch(instance.id) } }
+                .keyboardShortcut("r").disabled(model.selected == nil)
             Divider()
-            Button("Delete Widget…") { model.pendingDeletion = model.selected }
-                .disabled(model.selected == nil)
+            Button("Put on Desktop…") { model.placing = model.selected }.keyboardShortcut("d").disabled(model.selected == nil)
+            Button("Earlier Versions…") { model.history = model.selected }.disabled(model.selected == nil)
+            Button("Rename…") { model.pendingRename = model.selected }.disabled(model.selected == nil)
+            Button("Duplicate") { model.selected.map(model.duplicate) }.disabled(model.selected == nil)
+            Button("Save as File…") { model.selected.map(model.share) }.disabled(model.selected == nil)
+            Divider()
+            Button("Delete…") { model.pendingDeletion = model.selected }.disabled(model.selected == nil)
         }
     }
 }
@@ -89,138 +89,142 @@ extension AppModel {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
+    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var newName = ""
 
     var body: some View {
         @Bindable var model = model
-        VStack(spacing: 0) {
-            Theme.border.frame(height: 1)
-            Notices()
-            if let doc = model.selected {
-                DetailView(document: doc).id(doc.id)
-            } else {
-                HomeView()
+        NavigationSplitView(columnVisibility: $columns) {
+            Sidebar().navigationSplitViewColumnWidth(min: 190, ideal: 216, max: 280)
+        } detail: {
+            VStack(spacing: 0) {
+                Notices()
+                switch model.place {
+                case .widgets:
+                    HomeView().navigationTitle("My widgets").searchable(text: $model.search, prompt: "Search widgets")
+                case .gallery:
+                    GalleryView().navigationTitle("Gallery").searchable(text: $model.search, prompt: "Find a widget")
+                case .widget:
+                    if let doc = model.selected { DetailView(document: doc).id(doc.id).navigationTitle(doc.spec.name) }
+                }
             }
+            .background(Theme.canvas)
         }
-        .background(Theme.bg)
         .foregroundStyle(Theme.text)
-        .font(Theme.font(12))
-        .tint(Theme.accentText)
-        .toolbar { HeaderItems(model: model) }
-        .toolbarBackground(Theme.bg, for: .windowToolbar)
-        .toolbarBackground(.visible, for: .windowToolbar)
+        .font(Theme.body)
+        .tint(Theme.accent)
+        .onChange(of: model.place) { old, new in
+            // A widget gets the whole window; coming back restores the sidebar.
+            if case .widget = new { columns = .detailOnly } else if case .widget = old { columns = .all }
+            if case .widget = new {} else if case .widget = old {} else { model.search = "" }
+        }
         .sheet(isPresented: $model.showsConnect) { ConnectView().environment(model) }
+        .sheet(item: $model.history) { HistorySheet(document: $0).environment(model) }
+        .sheet(item: Binding(get: { model.imports.first }, set: { if $0 == nil, !model.imports.isEmpty { model.imports.removeFirst() } })) {
+            ImportSheet(item: $0).environment(model)
+        }
+        .sheet(item: $model.placing) { PlaceSheet(document: $0).environment(model) }
         .onChange(of: phase) {
             guard phase == .active else { return }
             model.service.refresh()
             model.checkExtension()
         }
-        .alert("That didn't work", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(model.errorMessage ?? "") }
-        .confirmationDialog("Delete “\(model.pendingDeletion?.spec.name ?? "")”?",
-                            isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } }),
-                            presenting: model.pendingDeletion) { doc in
-            Button("Delete", role: .destructive) { model.delete(doc) }
-        } message: { _ in
-            Text("This removes the widget and its history. Copies on your desktop go blank.")
-        }
+        .modifier(Dialogs(newName: $newName))
     }
 }
 
-/// The title bar: where you are, whether agents can connect, and the way to settings. Real
-/// toolbar items, because anything merely drawn under a title bar doesn't get clicks.
-struct HeaderItems: ToolbarContent {
-    let model: AppModel
+/// The questions the window can ask, whatever it shows.
+private struct Dialogs: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var newName: String
 
-    var body: some ToolbarContent {
-        plain(ToolbarItem(placement: .navigation) {
-            if let doc = model.selected {
-                HStack(spacing: 10) {
-                    Button { model.selection = nil } label: {
-                        Image(systemName: "chevron.left").frame(width: 24, height: 24).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("All widgets (⌘[)")
-                    .accessibilityLabel("All widgets")
-                    Text(doc.spec.name).font(Theme.font(15, .bold)).lineLimit(1)
-                }
-                .foregroundStyle(Theme.text)
-            } else {
-                Wordmark(size: 18).padding(.leading, 6)
-            }
-        })
-        // Without a window title nothing else pushes the status to the far end.
-        if #available(macOS 26.0, *) {
-            ToolbarSpacer(.flexible)
-        } else {
-            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-        }
-        plain(ToolbarItem(placement: .primaryAction) {
-            HStack(spacing: 10) {
-                ServicePill()
-                SettingsLink { Image(systemName: "gearshape").frame(width: 24, height: 24).contentShape(Rectangle()) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.muted)
-                    .help("Settings (⌘,)")
-                    .accessibilityLabel("Settings")
-            }
-            .environment(model)
-        })
+    private func isPresent<T>(_ path: ReferenceWritableKeyPath<AppModel, T?>) -> Binding<Bool> {
+        Binding(get: { model[keyPath: path] != nil }, set: { if !$0 { model[keyPath: path] = nil } })
     }
 
-    /// Without the glass capsule newer macOS versions put behind toolbar items.
-    @ToolbarContentBuilder
-    private func plain(_ item: some ToolbarContent) -> some ToolbarContent {
-        if #available(macOS 26.0, *) { item.sharedBackgroundVisibility(.hidden) } else { item }
+    func body(content: Content) -> some View {
+        content
+            .alert("That didn't work", isPresented: isPresent(\.errorMessage)) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(model.errorMessage ?? "") }
+            .alert("Send this request to \(model.maker.agent?.name ?? "your agent")?", isPresented: isPresent(\.pendingRequest), presenting: model.pendingRequest) { request in
+                Button("Send request") { model.confirmRequest(request) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("It runs on your own account and counts toward your plan. It gets your request and the widget it works on, not your other widgets or your files. After this, W1dget sends requests without asking.")
+            }
+            .alert("Rename widget", isPresented: isPresent(\.pendingRename), presenting: model.pendingRename) { doc in
+                TextField("Name", text: $newName).onAppear { newName = doc.spec.name }
+                Button("Rename") { model.rename(doc, to: newName) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog("Delete “\(model.pendingDeletion?.spec.name ?? "")”?", isPresented: isPresent(\.pendingDeletion), presenting: model.pendingDeletion) { doc in
+                Button("Delete", role: .destructive) { model.delete(doc) }
+            } message: { _ in Text("This removes the widget and its earlier versions. Copies on your desktop go blank.") }
     }
 }
 
-/// One glance: are agents able to reach W1dget? Click to connect one.
-struct ServicePill: View {
+struct Sidebar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Button { model.showsConnect = true } label: {
-            HStack(spacing: 7) {
-                Circle().fill(color).frame(width: 7, height: 7)
-                Text(title).fixedSize()
+        @Bindable var model = model
+        List(selection: Binding(get: { Optional(model.place) }, set: { if let place = $0 { model.place = place } })) {
+            Label("My widgets", systemImage: "square.grid.2x2").badge(model.documents.count).tag(AppModel.Place.widgets)
+            Label("Gallery", systemImage: "books.vertical").tag(AppModel.Place.gallery)
+            let favorites = model.documents.filter(model.isFavorite)
+            if !favorites.isEmpty {
+                Section("Favorites") {
+                    ForEach(favorites) { doc in
+                        Label(doc.spec.name, systemImage: "star").tag(AppModel.Place.widget(doc.id)).contextMenu { WidgetMenu(document: doc) }
+                    }
+                }
             }
-            .font(Theme.font(11, .medium))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Theme.surface, in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.border))
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .help("Connect an agent")
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { StatusFooter() }
+        .toolbar(removing: model.selection == nil ? nil : .sidebarToggle)
+    }
+}
+
+/// One glance: does everything run? And the way to settings.
+struct StatusFooter: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: isFine ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(isFine ? Theme.accent : Theme.warning)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                if let agent = model.maker.agent {
+                    Text("Uses \(agent.name)").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                } else if model.maker.installed != nil {
+                    Button("Connect an app…") { model.showsConnect = true }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Theme.accent)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            SettingsLink { Image(systemName: "gearshape").frame(width: 28, height: 28).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.secondary)
+                .help("Settings (⌘,)")
+                .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
-    private var ready: Bool {
-        if model.service.state == .running, case .listening = model.service.status?.mcp { true } else { false }
-    }
+    private var isFine: Bool { model.service.state == .running || model.service.state == .starting }
 
     private var title: String {
         switch model.service.state {
-        case .off: return "service off"
-        case .starting: return "starting"
-        case .needsApproval: return "needs permission"
-        case .failed: return "service stopped"
-        case .running:
-            switch model.service.status?.mcp {
-            case .listening: return "ready for agents"
-            case .failed: return "agents can't connect"
-            case .off, nil: return "agents off"
-            }
-        }
-    }
-
-    private var color: Color {
-        if ready { return Color(nsColor: .systemGreen) }
-        return switch model.service.state {
-        case .off: Theme.muted
-        case .starting: Theme.warning
-        default: model.settings.mcpEnabled ? Theme.danger : Theme.muted
+        case .running: "Updates are on"
+        case .starting: "Starting…"
+        case .off: "Updates are paused"
+        case .needsApproval: "Needs your permission"
+        case .failed: "Updates stopped"
         }
     }
 }
@@ -228,23 +232,24 @@ struct ServicePill: View {
 /// Problems that need the user, each with the one button that fixes it.
 struct Notices: View {
     @Environment(AppModel.self) private var model
+    @DeveloperMode private var developer
 
     var body: some View {
         VStack(spacing: 0) {
             switch model.service.state {
             case .needsApproval:
-                notice("Allow W1dget to run in the background, so agents and your widgets work while this window is closed.", "open login items") { model.service.openLoginItems() }
+                notice("Updates are paused. Allow W1dget in Login Items to keep widgets fresh while the app is closed.", "Open Login Items…") { model.service.openLoginItems() }
             case .off:
-                notice("The background service is off. Agents can't connect, and widgets that run commands won't update.", "turn on") { model.service.turnOn() }
-            case .failed(let why):
-                notice(why, "start it again") { model.service.turnOn() }
+                notice("Updates are paused. Widgets that read your Mac won't change, and agents can't connect.", "Turn on") { model.service.turnOn() }
+            case .failed:
+                notice("W1dget's background service stopped, so widgets aren't updating.", "Start again") { model.service.turnOn() }
             case .running, .starting:
                 if case .failed(let why)? = model.service.status?.mcp, model.service.state == .running {
-                    notice("Agents can't connect. \(why)", "retry") { model.service.restart() }
+                    notice(developer ? "Agents can't connect. \(why)" : "Agents can't connect to W1dget right now.", "Try again") { model.service.restart() }
                 }
             }
-            if let problem = model.extensionProblem {
-                notice("\(problem.title). \(problem.detail)", model.isRepairing ? "repairing" : "fix it") { model.repairExtension() }
+            if model.extensionProblem != nil {
+                notice("The widgets on your desktop are out of step with the app.", model.isRepairing ? "Fixing…" : "Fix it") { model.repairExtension() }
                     .disabled(model.isRepairing)
             }
         }
@@ -252,13 +257,12 @@ struct Notices: View {
 
     private func notice(_ text: String, _ button: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning).accessibilityHidden(true)
-            Text(text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-            Button(button, action: action).buttonStyle(.bracket)
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.warning).accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            Button(button, action: action).buttonStyle(.soft)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .background(Theme.raised)
-        .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 9)
+        .background(Theme.warning.opacity(0.1))
     }
 }

@@ -1,7 +1,7 @@
 # W1dget
 
 Native macOS widgets made by AI agents over MCP. Public repo: no personal data, keys, team IDs or
-real widget content in the code, examples or screenshots.
+real widget content in the code, gallery or screenshots.
 
 ## Commands
 
@@ -12,7 +12,7 @@ real widget content in the code, examples or screenshots.
 | Build a release | `./scripts/release.sh`, then the steps under Releasing |
 | Restart the service | `launchctl kickstart -k gui/$(id -u)/com.beg1nner.w1dget.service` |
 | Service log | `log stream --predicate 'subsystem == "W1dget"'` |
-| Check a look | `open -g -a W1dget --args -look dark` (quit the app first) |
+| Check a look | `open -g -a W1dget --args -appLook dark` (quit the app first) |
 | Redraw the icon | `swift scripts/icon.swift` |
 
 `W1dget.xcodeproj` is generated from `project.yml`. Edit that file, never the project.
@@ -22,6 +22,7 @@ real widget content in the code, examples or screenshots.
 - `W1dgetKit/`: spec, data, rendering, MCP server, service engine, and the `w1dget` CLI
 - `App/`: the app; `main.swift` runs the service instead when started with `--service`
 - `WidgetExtension/`: the sandboxed WidgetKit extension
+- `Gallery/`: ready-made widgets, bundled as they are, listed in `catalog.json`
 - `Service/w1dget.service.plist`: the launchd job that `SMAppService` registers
 
 App, service and extension talk only through files in the App Group folder.
@@ -37,6 +38,8 @@ App, service and extension talk only through files in the App Group folder.
 - Never approve a command on the user's behalf, in code or while testing. Approval is for the
   exact text.
 - Do not log command text or output.
+- Every request a widget makes carries `WidgetRequest.header`, which our own server refuses. Keep it
+  on any new way for widgets to go online, or a shared widget could act as an agent.
 - `AppModel.init` runs inside SwiftUI's first update. Start nothing there, and never wait for a
   process on the main thread: that ran Sparkle's prompt mid-update and crashed 0.1.0 on its
   second launch. Use `start()`.
@@ -57,9 +60,26 @@ App, service and extension talk only through files in the App Group folder.
 
 ## Design
 
-Follow the beg1nner look: IBM Plex Mono, yellow `#D4FF00` for fills only (it is unreadable as
-text on paper), `[ bracket ]` buttons, `// kicker` labels, no looping animations. Everything is in
-`App/Theme.swift`.
+W1dget has its own look, unrelated to beg1nner's. Colors and type are in `App/Theme.swift`.
+
+- The widgets are the content: real size, no cards around them, a name below. A healthy widget
+  shows nothing else; labels are for things that need the user.
+- Only the composer is loud (spruce). Butter and pink belong to Pocket, the character in the
+  icon. System type, sentence case, no monospaced text outside code.
+- Write for someone who has never seen code. Commands, JSON, addresses, ports and source names
+  appear only in developer mode. The one exception is the text of a command waiting for
+  permission: it is one click away for everyone, and Allow works only once its end was on screen.
+- `Gallery/` widgets are original. Each needs a strong idea of its own, both looks, plain words,
+  `parameters` for personal things (numbers with `min` and `max`), a `label` on buttons without text,
+  and no key. A source throws when it can't load, so the last good data stays. Commands need a `purpose` and a `sample` in
+  `catalog.json`.
+
+## Making widgets in the app
+
+`WidgetMaker` runs the user's own `claude` or `codex` without a window. `LocalAgent` holds the
+arguments. They must keep the agent to W1dget's tools: no shell, files, browser or other
+connectors. After changing them, ask the agent to list every tool it has. `ToolScope` in the address
+keeps each run to its one widget; the server enforces it.
 
 ## License
 

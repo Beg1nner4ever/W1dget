@@ -24,19 +24,24 @@ public struct WidgetParameter: Codable, Hashable, Sendable, Identifiable {
     public var options: [String]
     /// Hint shown in an empty text field, e.g. "Kraków".
     public var placeholder: String
+    /// `number` only: the values that make sense.
+    public var min: Double?
+    public var max: Double?
 
     public init(id: String, title: String = "", type: Kind = .text, defaultValue: JSONValue? = nil,
-                options: [String] = [], placeholder: String = "") {
+                options: [String] = [], placeholder: String = "", min: Double? = nil, max: Double? = nil) {
         self.id = id
         self.title = title
         self.type = type
         self.defaultValue = defaultValue
         self.options = options
         self.placeholder = placeholder
+        self.min = min
+        self.max = max
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, type, defaultValue = "default", options, placeholder
+        case id, title, type, defaultValue = "default", options, placeholder, min, max
     }
 
     public init(from decoder: Decoder) throws {
@@ -48,6 +53,8 @@ public struct WidgetParameter: Codable, Hashable, Sendable, Identifiable {
         defaultValue = try c.decodeIfPresent(JSONValue.self, forKey: .defaultValue).flatMap { $0 == .null ? nil : $0 }
         options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
         placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder) ?? ""
+        min = try c.decodeIfPresent(Double.self, forKey: .min)
+        max = try c.decodeIfPresent(Double.self, forKey: .max)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -58,10 +65,15 @@ public struct WidgetParameter: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(defaultValue, forKey: .defaultValue)
         if !options.isEmpty { try c.encode(options, forKey: .options) }
         if !placeholder.isEmpty { try c.encode(placeholder, forKey: .placeholder) }
+        try c.encodeIfPresent(min, forKey: .min)
+        try c.encodeIfPresent(max, forKey: .max)
     }
 
     /// The title, or the id when the spec gives none.
     public var label: String { title.isEmpty ? id : title }
+
+    /// Whether a number is one this parameter takes.
+    public func allows(_ number: Double) -> Bool { number >= min ?? -.infinity && number <= max ?? .infinity }
 
     /// `value` converted to this parameter's type, or the default when it can't be.
     public func coerce(_ value: JSONValue?) -> JSONValue {
@@ -105,6 +117,7 @@ public struct WidgetParameter: Codable, Hashable, Sendable, Identifiable {
             return "parameter id '\(id)' must be letters, digits and underscores, starting with a letter"
         }
         if type == .choice, options.isEmpty { return "choice parameter '\(id)' needs `options`" }
+        if let min, let max, min > max { return "parameter '\(id)': `min` is larger than `max`" }
         if type == .choice, let d = defaultValue, !options.contains(d.plainText) {
             return "parameter '\(id)': default '\(d.plainText)' isn't one of its options"
         }

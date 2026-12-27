@@ -1,0 +1,20 @@
+{
+  "name": "Nine blooms",
+  "summary": "Open all nine flowers in a new puzzle every morning.",
+  "refreshMinutes": 30,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#073F42"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "state": {
+    "board": ""
+  },
+  "dataSources": [],
+  "script": "const positions = [0,1,2,3,4,5,6,7,8];\n\nfunction flip(bits,index) {\n  for (const n of positions) {\n    const distance = Math.abs(n%3-index%3) + Math.abs(Math.floor(n/3)-Math.floor(index/3));\n    if (distance <= 1) bits ^= 1 << n;\n  }\n  return bits;\n}\n\nfunction puzzle(day) {\n  // Start solved and apply a reversible pattern of four to six moves.\n  const order = positions.slice();\n  let seed = day, bits = 511;\n  for (let i=0; i<4+day%3; i++) {\n    seed = (seed*16807)%2147483647;\n    bits = flip(bits,order.splice(seed%order.length,1)[0]);\n  }\n  return bits;\n}\n\nfunction flower(open,side,index) {\n  const size = side*.88;\n  const petals = [\"#FFD348\",\"#FE9086\",\"#FFEFAB\"];\n  if (!open) return <zstack width={side} height={side}>\n    <shape shape=\"circle\" width={size*.71} height={size*.71} stroke=\"#7FB9A0\" lineWidth={1.2}/>\n    <path d=\"M7 9Q14 9 14 16Q7 16 7 9ZM14 13Q14 6 22 6Q22 13 14 13Z\" viewBox=\"0 0 28 24\" color=\"#8FD8AD\" width={size*.67} height={size*.67}/>\n  </zstack>;\n  return <zstack width={side} height={side}>\n    {[0,45,90,135].map(angle => <shape shape=\"ellipse\" width={size*.37} height={size} rotation={angle} color={petals[(index*2+Math.floor(index/3))%3]}/>)}\n    <shape shape=\"circle\" width={size*.36} height={size*.36} color=\"#073F42\"/>\n    <shape shape=\"circle\" width={size*.12} height={size*.12} color=\"#FFEE9B\"/>\n  </zstack>;\n}\n\nfunction render({data,family,now}) {\n  const small = family===\"small\";\n  const d = new Date(now);\n  const day = Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000;\n  const [stamp,state,count] = data.state.board.split(\":\").map(Number);\n  const bits = stamp===day ? state : puzzle(day);\n  const moves = stamp===day ? count : 0;\n  const solved = bits===511;\n  const board = <vstack spacing={1}>\n    {[0,1,2].map(row=><hstack spacing={1}>\n      {[0,1,2].map(col=>{\n        const i = row*3+col;\n        const face = flower(bits & (1<<i),small ? 34 : 43,i);\n        const value = [day,flip(bits,i),moves+1].join(\":\");\n        return solved ? face : <button label={\"Row \"+(Math.floor(i/3)+1)+\", column \"+(i%3+1)+\", \"+(bits & (1<<i) ? \"open\" : \"closed\")} action={{type:\"set\",key:\"board\",value}}>{face}</button>;\n      })}\n    </hstack>)}\n  </vstack>;\n  const reset = <button label=\"Start over\" action={{type:\"reset\",key:\"board\"}}>\n    <symbol symbol=\"arrow.counterclockwise\" color=\"#FFEBB9\" fontSize={16} width={30} height={30} stroke=\"#FFEBB9\" cornerRadius={15}/>\n  </button>;\n  if (small) return <vstack spacing={3} alignment=\"center\">\n    {board}\n    <hstack spacing={6}>\n      <text fontSize={14} color=\"#FFEBB9\" weight=\"bold\">{solved ? \"You did it!\" : \"Open all 9\"}</text>{reset}\n    </hstack>\n  </vstack>;\n  return <hstack spacing={21}>{board}\n    <vstack width={177} spacing={8}>\n      <text color=\"#FFDA60\" fontSize={23} design=\"serif\" weight=\"bold\">{solved ? \"In full bloom!\" : \"Open all nine\"}</text>\n      <text fontSize={14} color=\"#E4F6EE\">{solved ? \"Come back tomorrow for a new garden.\" : \"Tap to flip a flower and those above, below, left and right.\"}</text>\n      <hstack>\n        <text color=\"#FFEBB9\" weight=\"medium\" fontSize={15}>{moves} {moves===1 ? \"move\" : \"moves\"}</text><spacer/>{reset}\n      </hstack>\n    </vstack>\n  </hstack>;\n}"
+}

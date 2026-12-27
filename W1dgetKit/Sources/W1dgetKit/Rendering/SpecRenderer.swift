@@ -291,7 +291,7 @@ struct NodeView: View {
     private func styled(_ node: Node, _ view: some View) -> some View {
         let isShape = node.kind == .shape || node.kind == .path
         let radius = CGFloat(node.cornerRadius ?? 0)
-        let outline = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let outline = RoundedOutline(radius: radius)
         let sized = view
             .font(font(node))
             .foregroundStyle(color(node.color, node.colorDark) ?? .primary)
@@ -323,6 +323,7 @@ struct NodeView: View {
         .opacity(node.opacity ?? 1)
         .rotationEffect(.degrees(node.rotation ?? 0))
         .offset(x: CGFloat(node.offsetX ?? 0), y: CGFloat(node.offsetY ?? 0))
+        .modifier(SpokenLabel(text: engine.render(node.label), isButton: node.kind == .button || node.kind == .link))
     }
 
     private func font(_ node: Node) -> Font? {
@@ -516,6 +517,40 @@ extension Node.Design {
         case .rounded: .rounded
         case .monospaced: .monospaced
         case .serif: .serif
+        }
+    }
+}
+
+/// A rounded rectangle whose border stays whole when the radius is larger than fits:
+/// SwiftUI's own cuts the sides off a "make it a pill" radius such as 99.
+struct RoundedOutline: InsettableShape {
+    var radius: CGFloat
+    var inset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let box = rect.insetBy(dx: inset, dy: inset)
+        guard box.width > 0, box.height > 0 else { return Path() }
+        let largest = min(box.width, box.height) / 2
+        let isPill = radius * 2 >= min(rect.width, rect.height)
+        return Path(roundedRect: box, cornerRadius: isPill ? largest : max(0, radius - inset), style: isPill ? .circular : .continuous)
+    }
+
+    func inset(by amount: CGFloat) -> RoundedOutline {
+        RoundedOutline(radius: radius, inset: inset + amount)
+    }
+}
+
+private struct SpokenLabel: ViewModifier {
+    let text: String
+    let isButton: Bool
+
+    func body(content: Content) -> some View {
+        if text.isEmpty {
+            content
+        } else if isButton {
+            content.accessibilityLabel(text)
+        } else {
+            content.accessibilityElement(children: .ignore).accessibilityLabel(text)
         }
     }
 }

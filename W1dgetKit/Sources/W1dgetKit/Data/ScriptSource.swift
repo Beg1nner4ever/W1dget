@@ -4,8 +4,8 @@ import JavaScriptCore
 /// Runs a `script` data source: JavaScript defining `load({ now })` that returns JSON.
 ///
 /// The script gets four bridges: `fetch(url)` (synchronous HTTPS GET, body as text),
-/// `store.get(key)` / `store.set(key, value)` (persistent key-value storage shared by the
-/// app and the widget extension through the App Group), `notify(title, body)` (posts a
+/// `store.get(key)` / `store.set(key, value)` (persistent key-value storage of
+/// this widget, shared by the app and the widget extension through the App Group), `notify(title, body)` (posts a
 /// macOS notification when the resolver's host supplies one) and `now` (epoch ms).
 /// It runs wherever the resolver runs — app, widget extension, MCP, CLI — so, unlike a
 /// `command` source, it needs no approval and refreshes on the desktop too.
@@ -103,6 +103,7 @@ final class ScriptBridge: NSObject, ScriptBridgeProtocol {
         guard let url = URL(string: url), url.scheme == "https" || url.scheme == "http" else { return nil }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.setValue("W1dget/0.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("1", forHTTPHeaderField: WidgetRequest.header)
         let semaphore = DispatchSemaphore(value: 0)
         var body: String?
         URLSession.shared.dataTask(with: request) { data, response, _ in

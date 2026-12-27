@@ -92,7 +92,7 @@ public struct CommandRunner: Sendable {
     /// `.zshrc`, where nvm, `~/.local/bin` and the like are usually added, so a command such as
     /// `claude` installed through nvm failed with "command not found" when the app was opened
     /// from Finder rather than a terminal. Sourcing `.zshrc` on every run would slow live widgets.
-    static let userPath: String? = resolveUserPath()
+    public static let userPath: String? = resolveUserPath()
 
     private static func resolveUserPath() -> String? {
         let marker = "__W1DGET_PATH__"
@@ -167,10 +167,34 @@ public struct CommandApprovals: @unchecked Sendable {
 
     public func approve(_ command: String) {
         defaults.set(Array(hashes.union([Self.hash(command)])).sorted(), forKey: Self.key)
+        defaults.set(texts.merging([Self.hash(command): command]) { $1 }, forKey: Self.textsKey)
     }
 
-    public func revoke(_ command: String) {
-        defaults.set(Array(hashes.subtracting([Self.hash(command)])).sorted(), forKey: Self.key)
+    public func revoke(_ command: String) { revoke(hash: Self.hash(command)) }
+
+    public func revoke(hash: String) {
+        defaults.set(Array(hashes.subtracting([hash])).sorted(), forKey: Self.key)
+        defaults.set(texts.filter { $0.key != hash }, forKey: Self.textsKey)
+    }
+
+    /// Everything allowed so far, by hash. The text is nil for approvals from before 0.2 whose
+    /// command isn't among `known`.
+    public func all(known: [String] = []) -> [(hash: String, command: String?)] {
+        let known = Dictionary(known.map { (Self.hash($0), $0) }) { first, _ in first }
+        return hashes.sorted().map { ($0, texts[$0] ?? known[$0]) }
+    }
+
+    /// `command` with invisible and direction-changing characters spelled out, so that what the
+    /// user reads is what runs.
+    public static func readable(_ command: String) -> String {
+        command.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control where scalar != "\n" && scalar != "\t", .format, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator:
+                "⟨U+\(String(scalar.value, radix: 16, uppercase: true))⟩"
+            case .spaceSeparator where scalar != " ": "⟨U+\(String(scalar.value, radix: 16, uppercase: true))⟩"
+            default: String(scalar)
+            }
+        }.joined()
     }
 
     /// The spec's commands that still need approval.
@@ -180,6 +204,8 @@ public struct CommandApprovals: @unchecked Sendable {
             .filter { !isApproved($0) && seen.insert($0).inserted }
     }
 
+    private static let textsKey = "approvedCommandTexts"
+    private var texts: [String: String] { defaults.dictionary(forKey: Self.textsKey) as? [String: String] ?? [:] }
     private var hashes: Set<String> { Set(defaults.stringArray(forKey: Self.key) ?? []) }
 
     private static func hash(_ command: String) -> String {

@@ -1,0 +1,32 @@
+{
+  "name": "Seven days",
+  "summary": "Tap each day you make time for your habit.",
+  "refreshMinutes": 30,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#FFD6E6"
+    ],
+    "colorsDark": [
+      "#3F192D"
+    ]
+  },
+  "families": [
+    "small",
+    "medium",
+    "large"
+  ],
+  "parameters": [
+    {
+      "id": "habit",
+      "title": "Habit",
+      "type": "text",
+      "default": "Read a chapter"
+    }
+  ],
+  "state": {
+    "marks": ""
+  },
+  "dataSources": [],
+  "script": "function render({ data, family, now }) {\n  const small = family === \"small\", large = family === \"large\";\n  const d = new Date(now);\n  const today = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())/86400000;\n  const monday = today - (d.getDay()+6)%7;\n  const days = [\"Mon\",\"Tue\",\"Wed\",\"Thu\",\"Fri\",\"Sat\",\"Sun\"];\n  const marks = new Set(data.state.marks.split(\",\").filter(Boolean).map(Number));\n  const count = [...marks].filter(n => n>=monday && n<=today).length;\n  const title = <text fontSize={small ? 18 : 24} design=\"rounded\" weight=\"heavy\" minScale={.55} lineLimit={1}>{data.param.habit || \"My habit\"}</text>;\n  const tile = day => {\n    const checked = marks.has(day), future = day>today;\n    const next = new Set([...marks].filter(n => n>=monday-28));\n    if (checked) next.delete(day); else next.add(day);\n    const side = small ? 30 : 39;\n    const body = <vstack alignment=\"center\" spacing={small ? 2 : 5} opacity={future ? .44 : 1}>\n      {!large && <text lineLimit={1} minScale={.89} fontSize={small ? 11 : 13} weight={day===today ? \"heavy\" : \"medium\"}>{days[(day-monday+28)%7]}</text>}\n      <zstack width={side} height={side}>\n        <shape shape=\"circle\" width={side-3} height={side-3} stroke=\"primary\" lineWidth={day===today ? 2.8 : 1} opacity={day===today ? 1 : .45}/>\n        {checked ? <symbol symbol=\"checkmark\" fontSize={small ? 15 : 21} weight=\"black\"/> :\n          <text fontSize={small ? 13 : 16} design=\"rounded\" weight=\"semibold\">{new Date(day*86400000).getUTCDate()}</text>}\n      </zstack>\n    </vstack>;\n    return future ? body : <button label={new Date(day*86400000).toUTCString().slice(0,11)+(checked ? \", done\" : \", not done\")} action={{type:\"set\",key:\"marks\",value:[...next].join(\",\")}}>{body}</button>;\n  };\n  if (small) return <vstack spacing={6}>\n    {title}\n    <hstack spacing={6}>{[0,1,2,3].map(i=>tile(monday+i))}</hstack>\n    <hstack spacing={6}>{[4,5,6].map(i=>tile(monday+i))}\n      <text fontSize={13} width={30} weight=\"bold\">{count}/7</text>\n    </hstack>\n  </vstack>;\n  return <vstack spacing={large ? 16 : 14}>\n    <hstack>{title}<spacer/><text fontSize={19} design=\"rounded\" weight=\"bold\">{count} / 7</text></hstack>\n    {large && <hstack spacing={9}>{days.map(day=><text fontSize={14} width={39} weight=\"medium\">{day}</text>)}</hstack>}\n    {(large ? [-3,-2,-1,0] : [0]).map(week =>\n      <hstack spacing={9}>{days.map((_,i)=>tile(monday+7*week+i))}</hstack>)}\n    <hstack spacing={5}>\n      <symbol symbol=\"hand.tap\" fontSize={14}/>\n      <text fontSize={14} weight=\"medium\">{count===7 ? \"You did it all week!\" : \"Tap a day to mark it done\"}</text>\n      <spacer/>\n      {large && <text opacity={.75}>Last 4 weeks</text>}\n    </hstack>\n  </vstack>;\n}"
+}

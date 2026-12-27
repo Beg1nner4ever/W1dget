@@ -283,3 +283,54 @@ private final class Harness {
         await #expect(throws: Drawing.Failure.self) { try await Drawing.helper(URL(fileURLWithPath: "/usr/bin/yes"), timeout: 0.3).draw(request) }
     }
 }
+
+@Suite struct AgentRunTests {
+    private let id = UUID(uuidString: "D1C6640E-C2E1-40C2-8775-5E9C3F475CA0")!
+
+    @Test func readsClaudeOutput() {
+        #expect(AgentEvent.parse(#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it"},{"type":"tool_use","name":"mcp__w1dget__create_widget","input":{}}]}}"#)
+            == [.message("On it"), .tool("create_widget")])
+        #expect(AgentEvent.parse(#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Created widget \"Moon (id: x)\" (id: D1C6640E-C2E1-40C2-8775-5E9C3F475CA0). Sizes: small."}]}]}}"#)
+            == [.saved(id)])
+        #expect(AgentEvent.parse(#"{"type":"result","is_error":true,"result":"Not logged in"}"#) == [.failed("Not logged in")])
+        #expect(AgentEvent.parse(#"{"type":"result","is_error":false,"result":"Done"}"#) == [.message("Done")])
+    }
+
+    @Test func readsCodexOutput() {
+        #expect(AgentEvent.parse(#"{"type":"item.started","item":{"type":"mcp_tool_call","server":"w1dget","tool":"preview_widget","result":null}}"#) == [.tool("preview_widget")])
+        #expect(AgentEvent.parse(#"{"type":"item.completed","item":{"type":"mcp_tool_call","tool":"update_widget","result":{"content":[{"type":"text","text":"Updated widget \"Moon\" (id: D1C6640E-C2E1-40C2-8775-5E9C3F475CA0). Sizes: small."}]}}}"#) == [.saved(id)])
+        #expect(AgentEvent.parse(#"{"type":"turn.failed","error":{"message":"usage limit"}}"#) == [.failed("usage limit")])
+    }
+
+    /// A widget's own text can end up in tool replies; only a save counts as one.
+    @Test func ignoresOtherOutput() {
+        #expect(AgentEvent.parse("Reading additional input from stdin...").isEmpty)
+        #expect(AgentEvent.parse(#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Sample (id: D1C6640E-C2E1-40C2-8775-5E9C3F475CA0)"}]}]}}"#).isEmpty)
+    }
+
+    @Test func givesAgentsOnlyWidgetTools() throws {
+        let claude = LocalAgent.claude.arguments(endpoint: "http://127.0.0.1:1/mcp")
+        #expect(claude[try #require(claude.firstIndex(of: "--tools")) + 1] == "")
+        #expect(claude.contains("--strict-mcp-config") && !claude.joined().contains("delete"))
+        let codex = LocalAgent.codex.arguments(endpoint: "http://127.0.0.1:1/mcp")
+        #expect(codex.contains("shell_tool") && codex.contains("read-only") && !codex.joined().contains("delete"))
+    }
+
+    @Test func locatesAgentsOutsideThePath() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bin = home.appendingPathComponent(".local/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let tool = bin.appendingPathComponent("claude")
+        FileManager.default.createFile(atPath: tool.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+        #expect(LocalAgent.claude.locate(path: "/nonexistent", home: home.path)?.path == tool.path)
+    }
+}
+
+
+@Suite struct PurposeTests {
+    @Test func survivesSaving() throws {
+        let source = DataSource(id: "disk", command: "df", purpose: "Free space on your Mac")
+        #expect(try JSONDecoder().decode(DataSource.self, from: JSONEncoder().encode(source)) == source)
+    }
+}

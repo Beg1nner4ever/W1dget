@@ -125,6 +125,7 @@ public enum DesignGuide {
     "state": {"glasses": 0}, nodes: a text "{{state.glasses}} / 8", a progress with value \
     "{{state.glasses}}" and maxValue 8, and a button whose child is a symbol "plus.circle.fill" with \
     action {"type": "increment", "key": "glasses", "maxValue": 8}.
+    A button without text needs a `label` ("Water the plant") for people who use VoiceOver. \
     Buttons work on the desktop and in the W1dget app's preview; `preview_widget` shows \
     their labels only.
 
@@ -139,6 +140,7 @@ public enum DesignGuide {
     - URL sources: {{param.city}} in `url` (the value is URL-encoded for you), `headers` and `body`; \
     no filters there. Example: "https://api.example.com/weather?q={{param.city}}&units={{param.units}}".
     - Scripts: `data.param.city` in render() and in a script source's load({ now, param }).
+    - Give parameters friendly titles and defaults, and numbers a `min` and `max`: people fill them in as a form.
     - Command sources: $W1DGET_PARAM_CITY (the id in capitals); never put {{param.…}} in a command.
     The widget itself uses the defaults. Each variant (a name plus values, saved with \
     `save_variant` or by the user in the app) appears in the desktop widget picker as \
@@ -194,7 +196,9 @@ public enum DesignGuide {
     other output becomes a string). Use it only when the user asks for data from their own Mac \
     or a local CLI, and prefer a command that prints JSON. The user must approve each new or \
     changed command in the W1dget app before it runs; until then the widget reports it as \
-    waiting for approval, which is not a spec error. Commands keep refreshing when the app is closed. \
+    waiting for approval, which is not a spec error. The user may not read code, so give every \
+    source a `purpose`: a few plain words on what it reads ("Free space on your Mac"), and for a \
+    command everything it does. Commands keep refreshing when the app is closed. \
     `sample_data_source` also accepts `command` once it is approved.
 
     For live system stats (free RAM, CPU load, network speed) set `liveSeconds` (1–60): the \
@@ -238,7 +242,8 @@ public enum DesignGuide {
     must define `render({ data, family, size, now })`:
     - `data` holds each data source's response by id (`data.weather.current.temperature_2m`).
     - `family` is "small", "medium", "large" or "extraLarge"; `size` is the content area in points \
-    ({ width, height }); `now` is epoch milliseconds.
+    ({ width, height }); `now` is epoch milliseconds. Draw the time from `now`, never `new Date()`: \
+    the desktop then draws the widget again every minute, so a clock stays right between refreshes.
     - Return one element (several are wrapped in a vstack), or null to fall back to another size's layout.
     - Elements are the node kinds (`<vstack>`, `<text>`, `<symbol>`, `<progress>`, `<chart>`, `<date>`, \
     `<link>`…) with the node properties as props, minus `id`, `kind` and `children`: nest elements \

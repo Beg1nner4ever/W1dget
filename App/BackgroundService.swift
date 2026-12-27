@@ -26,6 +26,10 @@ enum BackgroundService {
                 statusNote: {
                     store.extensionProblem(extensionExecutable: extensionExecutable, runningSince: WidgetExtensionProcess.launchDate())?.message
                 },
+                needsPermission: { doc in
+                    WidgetNotifier.post(title: "\(doc.spec.name) needs your permission",
+                                        body: "It wants to read something on your Mac. Open W1dget to decide.")
+                },
                 reload: reload
             )
             Self.engine = engine

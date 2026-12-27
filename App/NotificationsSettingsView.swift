@@ -33,13 +33,13 @@ struct NotificationsSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section("Delivery") {
-                    Toggle("Allow widget notifications", isOn: notificationsEnabled)
+                Section {
+                    Toggle("Let widgets notify me", isOn: notificationsEnabled)
                     Toggle("Play a sound", isOn: soundEnabled)
                         .disabled(!preferences.enabled)
-                    LabeledContent("macOS permission", value: authorization)
+                    LabeledContent("macOS setting", value: authorization)
                     HStack {
-                        Text("W1dget records notification requests here. macOS permission settings determine whether they appear in Notification Center.")
+                        Text("Widgets can tell you when something happens, such as a timer ending.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -57,7 +57,7 @@ struct NotificationsSettingsView: View {
                 Spacer()
                 Button("Refresh") { reload() }
                     .controlSize(.small)
-                Button("Clear History", role: .destructive, action: clearHistory)
+                Button("Clear", role: .destructive, action: clearHistory)
                     .controlSize(.small)
                     .disabled(records.isEmpty)
             }
@@ -65,7 +65,7 @@ struct NotificationsSettingsView: View {
             .padding(.vertical, 8)
 
             if records.isEmpty {
-                ContentUnavailableView("No Notifications Yet", systemImage: "bell.slash", description: Text("When a widget script calls notify(title, body), its request will appear here."))
+                ContentUnavailableView("Nothing yet", systemImage: "bell.slash", description: Text("What your widgets tell you shows up here."))
             } else {
                 List {
                     ForEach(records) { record in
@@ -84,9 +84,6 @@ struct NotificationsSettingsView: View {
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
                             }
-                            Text("Requested by a widget")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
                         }
                         .padding(.vertical, 3)
                         .contextMenu {

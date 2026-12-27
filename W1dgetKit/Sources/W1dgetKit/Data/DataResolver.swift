@@ -29,6 +29,13 @@ public struct DataResolver: Sendable {
         self.notifier = notifier
     }
 
+    /// The same resolver for one widget's scripts, whose `store` other widgets can't read.
+    public func owned(by widget: UUID, in store: SpecStore) -> DataResolver {
+        var out = self
+        out.scriptStoreDirectory = scriptStoreDirectory ?? store.scriptStoreDirectory(widget)
+        return out
+    }
+
     /// The app's resolver: runs commands the user approved, and reports the rest as pending.
     public static func withApprovedCommands(_ approvals: CommandApprovals = CommandApprovals(),
                                             runner: CommandRunner = CommandRunner(),
@@ -166,6 +173,8 @@ public struct DataResolver: Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("W1dget/0.1", forHTTPHeaderField: "User-Agent")
         for h in source.headers { req.setValue(fill(h.value, false), forHTTPHeaderField: fill(h.name, false)) }
+        // Last, so a widget can't overwrite it.
+        req.setValue("1", forHTTPHeaderField: WidgetRequest.header)
         if !source.body.isEmpty {
             req.httpBody = Data(fill(source.body, false).utf8)
             if req.value(forHTTPHeaderField: "Content-Type") == nil {
@@ -192,7 +201,8 @@ public struct DataResolver: Sendable {
 
     private func fetchImage(_ urlString: String) async -> Data? {
         guard let url = URL(string: urlString) else { return nil }
-        let req = URLRequest(url: url, timeoutInterval: timeout)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.setValue("1", forHTTPHeaderField: WidgetRequest.header)
         guard let (data, response) = try? await session.data(for: req),
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               data.count <= maxImageBytes else { return nil }
@@ -313,4 +323,10 @@ public struct SpecDiagnostics: Sendable {
         for m in missingBindings { lines.append("- Binding '{{\(m)}}' did not resolve") }
         return lines.joined(separator: "\n")
     }
+}
+
+/// Marks every request a widget makes. W1dget's own server refuses those: otherwise a widget
+/// someone shared could use the address on this Mac to act as an agent.
+enum WidgetRequest {
+    static let header = "X-W1dget-Widget"
 }

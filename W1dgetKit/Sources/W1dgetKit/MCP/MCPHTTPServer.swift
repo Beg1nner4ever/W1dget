@@ -116,13 +116,16 @@ public final class MCPHTTPServer: @unchecked Sendable {
         if let host = request.headers["host"], !Self.isLocalOrigin("http://\(host)") {
             return HTTPResponse(status: 403, body: Data("Forbidden host".utf8))
         }
+        if request.headers[WidgetRequest.header.lowercased()] != nil {
+            return HTTPResponse(status: 403, body: Data("Widgets can't use W1dget's tools".utf8))
+        }
         let path = request.path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? "/"
         guard path == "/mcp" || path == "/" else {
             return HTTPResponse(status: 404, body: Data("W1dget MCP endpoint is /mcp".utf8))
         }
         switch request.method {
         case "POST":
-            guard let reply = await mcp.handle(request.body) else { return HTTPResponse(status: 202) }
+            guard let reply = await mcp.handle(request.body, scope: ToolScope(path: request.path)) else { return HTTPResponse(status: 202) }
             return HTTPResponse(status: 200, headers: ["Content-Type": "application/json"], body: reply)
         default:
             // GET would open a server→client SSE stream; this server never sends unprompted messages.

@@ -238,13 +238,16 @@ public struct DataSource: Codable, Hashable, Sendable, Identifiable {
     /// `command`. Runs wherever the resolver runs with `fetch`, `store` and `now` bridges;
     /// see `ScriptSource`.
     public var script: String
+    /// What this reads, in words for someone who doesn't code: "Free space on your Mac". The
+    /// author wrote it, so the app shows it as a claim, next to the command itself.
+    public var purpose: String
 
     public var isCommand: Bool { !command.trimmingCharacters(in: .whitespaces).isEmpty }
     public var isScript: Bool { !script.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    private enum CodingKeys: String, CodingKey { case id, url, method, headers, body, command, script }
+    private enum CodingKeys: String, CodingKey { case id, url, method, headers, body, command, script, purpose }
 
-    public init(id: String, url: String = "", method: String = "GET", headers: [Header] = [], body: String = "", command: String = "", script: String = "") {
+    public init(id: String, url: String = "", method: String = "GET", headers: [Header] = [], body: String = "", command: String = "", script: String = "", purpose: String = "") {
         self.id = id
         self.url = url
         self.method = method
@@ -252,6 +255,7 @@ public struct DataSource: Codable, Hashable, Sendable, Identifiable {
         self.body = body
         self.command = command
         self.script = script
+        self.purpose = purpose
     }
 
     public init(from decoder: Decoder) throws {
@@ -263,6 +267,7 @@ public struct DataSource: Codable, Hashable, Sendable, Identifiable {
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
         command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
         script = try c.decodeIfPresent(String.self, forKey: .script) ?? ""
+        purpose = try c.decodeIfPresent(String.self, forKey: .purpose) ?? ""
     }
 
     // Omit `command` and `script` when unused, keeping URL sources terse.
@@ -275,6 +280,7 @@ public struct DataSource: Codable, Hashable, Sendable, Identifiable {
         try c.encode(body, forKey: .body)
         if isCommand { try c.encode(command, forKey: .command) }
         if isScript { try c.encode(script, forKey: .script) }
+        if !purpose.isEmpty { try c.encode(purpose, forKey: .purpose) }
     }
 }
 
@@ -388,6 +394,8 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
     public var offsetY: Double?
     /// What a `button` does when clicked.
     public var action: NodeAction?
+    /// What VoiceOver says for a node that is only a picture, such as an icon button.
+    public var label: String?
 
     public init(
         id: String, kind: Kind, children: [String] = [], each: String? = nil, when: String? = nil, text: String? = nil, symbol: String? = nil,
@@ -402,7 +410,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         stroke: String? = nil, strokeDark: String? = nil, lineWidth: Double? = nil,
         gradient: [String]? = nil, gradientDark: [String]? = nil, gradientAngle: Double? = nil,
         width: Double? = nil, height: Double? = nil, opacity: Double? = nil, rotation: Double? = nil,
-        offsetX: Double? = nil, offsetY: Double? = nil, action: NodeAction? = nil
+        offsetX: Double? = nil, offsetY: Double? = nil, action: NodeAction? = nil, label: String? = nil
     ) {
         self.id = id; self.kind = kind; self.children = children; self.each = each; self.when = when; self.text = text
         self.symbol = symbol; self.url = url; self.value = value; self.minValue = minValue
@@ -418,7 +426,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         self.gradient = gradient; self.gradientDark = gradientDark
         self.gradientAngle = gradientAngle; self.width = width; self.height = height
         self.opacity = opacity; self.rotation = rotation; self.offsetX = offsetX; self.offsetY = offsetY
-        self.action = action
+        self.action = action; self.label = label
     }
 
     // Lenient decoding: "", "none" and negative sentinels (-1) mean "not set".
@@ -485,6 +493,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         offsetX = try c.decodeIfPresent(Double.self, forKey: .offsetX)
         offsetY = try c.decodeIfPresent(Double.self, forKey: .offsetY)
         action = try c.decodeIfPresent(NodeAction.self, forKey: .action)
+        label = try str(.label)
     }
 }
 

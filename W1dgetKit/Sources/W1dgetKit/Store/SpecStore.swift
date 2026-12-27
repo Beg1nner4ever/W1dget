@@ -81,7 +81,13 @@ public struct SpecStore: Sendable {
         try? FileManager.default.removeItem(at: specURL(id))
         removeCachedData(for: id)
         try? FileManager.default.removeItem(at: versionsDir(id))
+        try? FileManager.default.removeItem(at: scriptStoreDirectory(id))
         deleteState(id)
+    }
+
+    /// What a widget's scripts keep with `store.set`.
+    func scriptStoreDirectory(_ id: UUID) -> URL {
+        root.appendingPathComponent("store", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
     /// Removes the data cache and command output kept under `id` (a widget or a variant).

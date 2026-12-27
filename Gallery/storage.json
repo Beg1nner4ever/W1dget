@@ -1,0 +1,26 @@
+{
+  "name": "Disk space",
+  "summary": "See how much space is available on your Mac’s startup disk.",
+  "refreshMinutes": 30,
+  "background": {
+    "style": "solid",
+    "colors": [
+      "#EAF1F8"
+    ],
+    "colorsDark": [
+      "#142236"
+    ]
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "dataSources": [
+    {
+      "id": "mac",
+      "command": "/bin/df -k /System/Volumes/Data | /usr/bin/awk 'NR==2 && $2>0 {printf \"{\\\"total\\\":%.3f,\\\"free\\\":%.3f}\\n\", $2*1024/1e9, $4*1024/1e9}'",
+      "purpose": "Free space on your Mac"
+    }
+  ],
+  "script": "function dial(fraction) {\n  const ticks = [\"\",\"\"];\n  for(let i=0;i<56;i++){\n    const a = (135+i*270/55)*Math.PI/180;\n    const point = r => (68+r*Math.cos(a)).toFixed(2)+\" \"+(68+r*Math.sin(a)).toFixed(2);\n    ticks[i < Math.round(56*fraction) ? 1 : 0] += \"M\"+point(i%5 ? 50 : 46)+\"L\"+point(66);\n  }\n  return <zstack width={136} height={136}>\n    {ticks.map((d,i)=> d && <path d={d} viewBox=\"0 0 136 136\" width={136} height={136} stroke={i ? \"#188AF2\" : \"primary\"} opacity={i ? 1 : .22} lineWidth={i ? 3.8 : 2}/>)}\n    <vstack spacing={1} alignment=\"center\">\n      <text fontSize={30} design=\"rounded\" weight=\"heavy\">{Math.round(100*fraction)}%</text>\n      <text fontSize={15} weight=\"medium\">free</text>\n    </vstack>\n    <symbol symbol=\"internaldrive\" fontSize={20} offsetY={44}/>\n  </zstack>;\n}\n\nfunction render({data,family}) {\n  const small = family===\"small\";\n  if (!(data.mac?.total > 0) || !Number.isFinite(data.mac.free)) {\n    return <vstack spacing={9} alignment=\"center\">\n      <symbol symbol=\"internaldrive\" fontSize={34} color=\"#188AF2\"/>\n      <text fontSize={18} weight=\"semibold\">Disk space</text>\n      <text fontSize={14} alignment=\"center\">Waiting for your permission</text>\n    </vstack>;\n  }\n  const {free,total} = data.mac;\n  const fraction = Math.max(0, Math.min(1,free/total));\n  const size = gb => (gb >= 1000 ? (gb/1000).toFixed(2)+\" TB\" : Number(gb.toFixed(1))+\" GB\");\n  if (small) return dial(fraction);\n  return <hstack spacing={22}>\n    {dial(fraction)}\n    <vstack spacing={9} width={174}>\n      <text fontSize={16} weight=\"semibold\">Startup disk</text>\n      {[\"Available\",\"In use\",\"Capacity\"].map((item,i) => <hstack spacing={4}>\n        <text fontSize={15} opacity={.8}>{item}</text>\n        <spacer/>\n        <text fontSize={16} design=\"rounded\" weight=\"bold\" lineLimit={1} minScale={.7}>{size([free,total-free,total][i])}</text>\n      </hstack>)}\n    </vstack>\n  </hstack>;\n}"
+}

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// MCP (Model Context Protocol) server that lets any AI client design widgets.
 ///
@@ -24,6 +25,8 @@ public final class WidgetMCPServer: Sendable {
     let statusNote: @Sendable () async -> String?
     /// Called with the name a client gives itself when it connects.
     let onClient: @Sendable (String) async -> Void
+    /// The widget each scoped run has made.
+    private let made = OSAllocatedUnfairLock<[String: UUID]>(initialState: [:])
 
     public init(store: SpecStore, resolver: DataResolver = DataResolver(), drawing: Drawing = .inProcess,
                 statusNote: @escaping @Sendable () async -> String? = { nil },
@@ -46,21 +49,21 @@ public final class WidgetMCPServer: Sendable {
 
     /// Handles a JSON-RPC message or batch. Returns nil when there's nothing to send back
     /// (notifications and client responses).
-    public func handle(_ data: Data) async -> Data? {
+    public func handle(_ data: Data, scope: ToolScope? = nil) async -> Data? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) else {
             return Self.encode(Self.errorResponse(id: NSNull(), code: -32700, message: "Parse error"))
         }
         if let batch = obj as? [Any] {
             var replies: [Any] = []
             for message in batch {
-                if let reply = await handleMessage(message) { replies.append(reply) }
+                if let reply = await handleMessage(message, scope: scope) { replies.append(reply) }
             }
             return replies.isEmpty ? nil : Self.encode(replies)
         }
-        return await handleMessage(obj).map(Self.encode)
+        return await handleMessage(obj, scope: scope).map(Self.encode)
     }
 
-    func handleMessage(_ obj: Any) async -> [String: Any]? {
+    func handleMessage(_ obj: Any, scope: ToolScope? = nil) async -> [String: Any]? {
         guard let msg = obj as? [String: Any] else {
             return Self.errorResponse(id: NSNull(), code: -32600, message: "Invalid Request")
         }
@@ -73,7 +76,7 @@ public final class WidgetMCPServer: Sendable {
         guard let id = msg["id"], !(id is NSNull) else { return nil }
         let params = msg["params"] as? [String: Any] ?? [:]
         do {
-            return ["jsonrpc": "2.0", "id": id, "result": try await dispatch(method: method, params: params)]
+            return ["jsonrpc": "2.0", "id": id, "result": try await dispatch(method: method, params: params, scope: scope)]
         } catch let e as RPCError {
             return Self.errorResponse(id: id, code: e.code, message: e.message)
         } catch {
@@ -81,7 +84,7 @@ public final class WidgetMCPServer: Sendable {
         }
     }
 
-    func dispatch(method: String, params: [String: Any]) async throws -> [String: Any] {
+    func dispatch(method: String, params: [String: Any], scope: ToolScope? = nil) async throws -> [String: Any] {
         switch method {
         case "initialize":
             let requested = params["protocolVersion"] as? String ?? ""
@@ -103,7 +106,7 @@ public final class WidgetMCPServer: Sendable {
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
             do {
-                return try await callTool(name, args).json
+                return try await callTool(name, args, scope: scope).json
             } catch {
                 // Tool failures go back to the model as results it can act on.
                 return ToolResult.text(error.localizedDescription, isError: true).json
@@ -211,13 +214,15 @@ public final class WidgetMCPServer: Sendable {
         ]
     }
 
-    func callTool(_ name: String, _ args: [String: Any]) async throws -> ToolResult {
+    func callTool(_ name: String, _ args: [String: Any], scope: ToolScope? = nil) async throws -> ToolResult {
+        try check(name, args, scope)
         switch name {
         case "get_design_guide":
             return .text(DesignGuide.text)
 
         case "list_widgets":
-            let docs = store.list()
+            let mine = scope.map(widget(of:))
+            let docs = store.list().filter { mine == nil || $0.id == mine! }
             guard !docs.isEmpty else { return .text("No widgets yet. Create one with create_widget.") }
             let rows: [[String: Any]] = docs.map {
                 var row: [String: Any] = [
@@ -248,6 +253,7 @@ public final class WidgetMCPServer: Sendable {
             let spec = try Self.decodeSpec(args["spec"])
             var doc = WidgetDocument(prompts: [], spec: spec)
             if let request = Self.nonEmpty(args["request"]) { doc.prompts.append(request) }
+            if let scope { made.withLock { [id = doc.id] in $0[scope.job] = id } }
             return try await saveAndValidate(doc, verb: "Created")
 
         case "update_widget":
@@ -278,6 +284,7 @@ public final class WidgetMCPServer: Sendable {
             }
             guard !families.isEmpty else { throw ToolError("The spec has no layouts to render.") }
             let dark = (args["appearance"] as? String) == "dark"
+            let resolver = instance.map { self.resolver.owned(by: $0.document.id, in: store) } ?? self.resolver
             var resolved = await resolver.resolve(spec, storedState: instance.map { store.loadState($0.id) },
                                                   parameters: instance?.parameterValues)
                 .merged(withFallback: cached)
@@ -347,7 +354,7 @@ public final class WidgetMCPServer: Sendable {
             let instance = WidgetInstance(document: doc, variant: variant)
             // New values mean different data: drop what was fetched for the old ones.
             store.removeCachedData(for: variant.id)
-            let fetched = await resolver.resolve(doc.spec, storedState: store.loadState(variant.id), parameters: instance.parameterValues)
+            let fetched = await resolver.owned(by: doc.id, in: store).resolve(doc.spec, storedState: store.loadState(variant.id), parameters: instance.parameterValues)
             store.saveCache(fetched, for: variant.id)
             let rendered = await resolver.render(doc.spec, context: store.context(fetched, for: instance))
             await onChange(doc.id)
@@ -385,9 +392,35 @@ public final class WidgetMCPServer: Sendable {
 
     // MARK: - Helpers
 
+    /// The one widget a scoped run may touch: the one it changes, or the one it made.
+    private func widget(of scope: ToolScope) -> UUID? { scope.widget ?? made.withLock { $0[scope.job] } }
+
+    /// Keeps a run started inside the app to the widget it was asked for. Its request, or a widget
+    /// that came from someone else, may try to talk it into more.
+    private func check(_ name: String, _ args: [String: Any], _ scope: ToolScope?) throws {
+        guard let scope else { return }
+        guard LocalAgent.tools.contains(name) else { throw ToolError("\(name) isn't available here.") }
+        let mine = widget(of: scope)
+        switch name {
+        case "create_widget":
+            if let mine { throw ToolError("This request is about one widget. Change it with update_widget, id \(mine.uuidString).") }
+        case "get_widget", "update_widget", "save_variant", "preview_widget":
+            if name == "preview_widget", args["spec"] != nil { return }
+            guard let mine, UUID(uuidString: Self.nonEmpty(args["id"]) ?? "") == mine else {
+                throw ToolError(mine.map { "Only widget \($0.uuidString) can be used here." } ?? "Make the widget with create_widget first.")
+            }
+        case "sample_data_source":
+            guard let command = Self.nonEmpty(args["command"]) else { return }
+            // An allowed command's output belongs to the widget it was allowed for.
+            let own = mine.flatMap { store.load($0) }?.spec.dataSources.contains { $0.command == command } ?? false
+            guard own else { throw ToolError("Commands can't be tried here. Put it in the widget; the user is asked to allow it.") }
+        default: break
+        }
+    }
+
     func saveAndValidate(_ doc: WidgetDocument, verb: String) async throws -> ToolResult {
         if let problem = Self.structuralProblem(doc.spec) { throw ToolError("Invalid spec: \(problem)") }
-        let fetched = await resolver.resolve(doc.spec, storedState: store.loadState(doc.id))
+        let fetched = await resolver.owned(by: doc.id, in: store).resolve(doc.spec, storedState: store.loadState(doc.id))
         try store.save(doc)
         store.saveCache(fetched, for: doc.id)
         let rendered = await resolver.render(doc.spec, context: fetched)
@@ -548,5 +581,25 @@ public final class WidgetMCPServer: Sendable {
     static func pretty(_ obj: Any) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data()
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+/// Limits a client to one job: making one widget, or changing the given one. The app puts it in
+/// the address it hands to the agent it starts (`/mcp?job=<id>&widget=<id>`).
+public struct ToolScope: Hashable, Sendable {
+    public var job: String
+    public var widget: UUID?
+
+    public init(job: String, widget: UUID?) { self.job = job; self.widget = widget }
+
+    init?(path: String) {
+        let items = URLComponents(string: path)?.queryItems ?? []
+        guard let job = items.first(where: { $0.name == "job" })?.value, !job.isEmpty else { return nil }
+        // An id that can't be read must not open up everything else.
+        self.init(job: job, widget: items.first { $0.name == "widget" }.map { UUID(uuidString: $0.value ?? "") ?? UUID() })
+    }
+
+    public func address(_ endpoint: String) -> String {
+        "\(endpoint)?job=\(job)" + (widget.map { "&widget=\($0.uuidString)" } ?? "")
     }
 }

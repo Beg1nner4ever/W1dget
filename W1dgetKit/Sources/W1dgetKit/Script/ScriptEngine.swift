@@ -20,7 +20,7 @@ public enum ScriptEngine {
         public var context: DataContext
     }
 
-    public static func apply(_ spec: WidgetSpec, context: DataContext) -> Output {
+    public static func apply(_ spec: WidgetSpec, context: DataContext, now: Date = Date()) -> Output {
         guard spec.hasScript else { return Output(spec: spec, context: context) }
         var spec = spec
         var context = context
@@ -63,7 +63,7 @@ public enum ScriptEngine {
             let arg: [String: Any] = [
                 "family": family.rawValue,
                 "size": ["width": size.width - 32, "height": size.height - 32],
-                "now": Date().timeIntervalSince1970 * 1000,
+                "now": now.timeIntervalSince1970 * 1000,
             ]
             js.setObject(arg, forKeyedSubscript: "__arg" as NSString)
             let result = js.evaluateScript("JSON.stringify(render(Object.assign({ data }, __arg)) ?? null)")
@@ -93,6 +93,39 @@ public enum ScriptEngine {
         problems += builder.warnings
         if !problems.isEmpty { context.errors[errorKey] = problems.joined(separator: "\n") }
         return Output(spec: spec, context: context)
+    }
+
+    /// How the widget will look at the moments it changes by itself until `end`, for a script that
+    /// draws the time: every minute for a clock (at most an hour ahead), otherwise at the full hours
+    /// where something changes, such as the days left at midnight. Empty when the script doesn't
+    /// depend on `now`, or changes on its own (random numbers), which must not flicker.
+    public static func upcoming(_ spec: WidgetSpec, context: DataContext, from start: Date = Date(), until end: Date) -> [(date: Date, output: Output)] {
+        guard spec.hasScript, end > start else { return [] }
+        func draw(_ date: Date) -> Output { apply(spec, context: context, now: date) }
+        func picture(_ output: Output) -> [AnyHashable] { [output.spec.layouts, output.context.values[valuesKey]] }
+        func next(_ seconds: Double, after date: Date) -> Date {
+            Date(timeIntervalSince1970: (date.timeIntervalSince1970 / seconds).rounded(.down) * seconds + seconds)
+        }
+        let now = draw(start)
+        guard now.context.errors[errorKey] == nil, picture(now) == picture(draw(start)) else { return [] }
+
+        let minute = next(60, after: start)
+        let first = draw(minute)
+        if picture(now) != picture(first) || picture(first) != picture(draw(minute.addingTimeInterval(60))) {
+            let count = min(60, max(1, Int(end.timeIntervalSince(start) / 60)))
+            return [(minute, first)] + (1..<count).map { index in
+                let date = minute.addingTimeInterval(Double(index) * 60)
+                return (date, draw(date))
+            }
+        }
+        // Half hours too: that's where midnight falls in some time zones.
+        var out: [(date: Date, output: Output)] = [], last = picture(now), date = next(1800, after: start)
+        while date < end, out.count < 24 {
+            let output = draw(date)
+            if picture(output) != last { out.append((date, output)); last = picture(output) }
+            date = date.addingTimeInterval(1800)
+        }
+        return out
     }
 
     private static let prelude = """
@@ -142,9 +175,9 @@ struct LayoutBuilder {
         "font", "fontSize", "weight", "design", "color", "backgroundColor", "alignment", "spacing",
         "padding", "cornerRadius", "lineLimit", "minScale", "fillWidth", "fillHeight",
         "shape", "d", "viewBox", "fillRule", "stroke", "lineWidth", "gradient", "gradientAngle",
-        "width", "height", "opacity", "rotation", "offsetX", "offsetY", "action",
+        "width", "height", "opacity", "rotation", "offsetX", "offsetY", "action", "label",
     ]
-    private static let stringProps: Set<String> = ["text", "symbol", "url", "value", "color", "backgroundColor", "d", "viewBox", "stroke"]
+    private static let stringProps: Set<String> = ["text", "symbol", "url", "value", "color", "backgroundColor", "d", "viewBox", "stroke", "label"]
 
     mutating func layout(family: WidgetFamilyKind, tree: Any) throws -> Layout {
         nodes = []

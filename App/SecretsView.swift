@@ -6,6 +6,7 @@ import WidgetKit
 /// Keychain and are never shown again, sent to AI clients, or written to specs.
 struct SecretsSettingsView: View {
     private let store = SecretStore.keychain
+    @DeveloperMode private var developer
     @State private var secrets: [SecretInfo] = []
     @State private var selection: String?
     @State private var editing: SecretDraft?
@@ -15,16 +16,15 @@ struct SecretsSettingsView: View {
         Form {
             Section {
                 if secrets.isEmpty {
-                    Text("No secrets yet.")
+                    Text("No keys yet. You only need one when a widget asks for it.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(secrets) { secret in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("{{secret:\(secret.name)}}")
-                                .font(.callout.monospaced())
+                            Text(developer ? "{{secret:\(secret.name)}}" : secret.name)
                                 .textSelection(.enabled)
-                            Text(secret.hosts.isEmpty ? "No hosts allowed" : secret.hosts.joined(separator: ", "))
+                            Text(secret.hosts.isEmpty ? "Not sent anywhere yet" : "Only sent to \(secret.hosts.joined(separator: ", "))")
                                 .font(.caption)
                                 .foregroundStyle(secret.hosts.isEmpty ? .red : .secondary)
                         }
@@ -37,13 +37,13 @@ struct SecretsSettingsView: View {
                 }
             } header: {
                 HStack {
-                    Text("API Keys")
+                    Text("Keys")
                     Spacer()
                     Button { editing = SecretDraft() } label: { Label("Add", systemImage: "plus") }
                         .buttonStyle(.borderless)
                 }
             } footer: {
-                Text("Widgets use a key as {{secret:NAME}} in a data source's URL, headers or body. W1dget fills it in only for HTTPS requests to the hosts you allow, and AI clients only ever see the name. Keys stay in your Keychain. Only W1dget and its background service read them, never the desktop widgets.")
+                Text("Some services ask for a key before they share data. Yours stay in your Mac's Keychain and go only to the website you name here. Agents see the name of a key, never the key.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -123,17 +123,16 @@ private struct SecretEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
                 TextField("Name", text: $draft.name, prompt: Text("OPENWEATHER_KEY"))
-                    .font(.body.monospaced())
                     .disabled(draft.existing != nil)
                 SecureField("Key", text: $value, prompt: Text(draft.existing == nil ? "Paste the API key" : "Unchanged"))
-                TextField("Allowed hosts", text: $draft.hosts, prompt: Text("api.openweathermap.org"))
+                TextField("Website", text: $draft.hosts, prompt: Text("api.openweathermap.org"))
                 if !draft.name.isEmpty && !SecretInfo.isValidName(draft.name) {
-                    Text("Use letters, digits and underscores.").font(.caption).foregroundStyle(.red)
+                    Text("Use letters, digits and underscores, no spaces.").font(.caption).foregroundStyle(.red)
                 }
                 if !invalidHosts.isEmpty {
-                    Text("Not a host: \(invalidHosts.joined(separator: ", "))").font(.caption).foregroundStyle(.red)
+                    Text("Not a website address: \(invalidHosts.joined(separator: ", "))").font(.caption).foregroundStyle(.red)
                 }
-                Text("Comma-separated. The key is only sent to these hosts over HTTPS; *.example.com also covers subdomains.")
+                Text("The key is only ever sent there, over a secure connection. Separate several with commas; *.example.com also covers its subdomains.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
