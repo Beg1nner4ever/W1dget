@@ -109,7 +109,9 @@ struct WidgetCanvas: View {
             let scale = max(0.3, min(1, (geo.size.width - 64) / size.width, (geo.size.height - 64) / size.height))
             ZStack {
                 if onWallpaper, let wallpaper {
-                    Color.clear.overlay { Image(nsImage: wallpaper).resizable().scaledToFill() }.clipped()
+                    // Clipping hides the overflow but still lets it take clicks, which covered the
+                    // allow button above.
+                    Color.clear.overlay { Image(nsImage: wallpaper).resizable().scaledToFill() }.clipped().allowsHitTesting(false)
                 } else {
                     DotGrid()
                 }
