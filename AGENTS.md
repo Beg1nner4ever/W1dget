@@ -37,6 +37,9 @@ App, service and extension talk only through files in the App Group folder.
 - Never approve a command on the user's behalf, in code or while testing. Approval is for the
   exact text.
 - Do not log command text or output.
+- `AppModel.init` runs inside SwiftUI's first update. Start nothing there, and never wait for a
+  process on the main thread: that ran Sparkle's prompt mid-update and crashed 0.1.0 on its
+  second launch. Use `start()`.
 - An empty `NSToolbar` swallows clicks in the title bar. Use real toolbar items.
 - `W1DGET_PARAM_*` is the variable name for parameters; `WF_PARAM_*` stays for imported widgets.
 
@@ -45,7 +48,9 @@ App, service and extension talk only through files in the App Group folder.
 1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` and merge.
 2. Run `./scripts/release.sh` on that commit. It needs the update key in the login Keychain and a
    way to notarize; the script's header explains both.
-3. `gh release create v<version> build/release/W1dget.dmg build/release/appcast.xml`. Keep both
+3. Install the disk image and run `./scripts/check-launch.sh`. Updates only ask on the second
+   launch, so one good launch proves little.
+4. `gh release create v<version> build/release/W1dget.dmg build/release/appcast.xml`. Keep both
    file names: the website and installed apps use the `releases/latest/download/` links.
 
 ## Design
