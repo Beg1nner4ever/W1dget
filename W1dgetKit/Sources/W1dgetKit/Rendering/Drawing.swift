@@ -1,0 +1,93 @@
+import Foundation
+import SwiftUI
+
+/// Draws widgets to PNG and checks that their content fits.
+///
+/// The background service must do this in a helper process. Laying out SwiftUI views brings in
+/// AppKit, which registers the process with macOS as a running app; the service shares the
+/// app's bundle, so from then on opening W1dget would reach the windowless service instead.
+/// It also keeps a spec that crashes the renderer from taking the service down.
+public struct Drawing: Sendable {
+    public struct Request: Codable, Sendable {
+        /// With the layouts its script produced, if it has one.
+        public var spec: WidgetSpec
+        public var context: DataContext
+        /// Sizes to draw; empty only checks the layout.
+        public var families: [WidgetFamilyKind]
+        public var dark: Bool
+
+        public init(spec: WidgetSpec, context: DataContext, families: [WidgetFamilyKind] = [], dark: Bool = false) {
+            self.spec = spec
+            self.context = context
+            self.families = families
+            self.dark = dark
+        }
+    }
+
+    public struct Result: Codable, Sendable {
+        /// PNG data by size.
+        public var images: [String: Data] = [:]
+        /// Content that doesn't fit, in words.
+        public var overflows: [String] = []
+    }
+
+    public struct Failure: LocalizedError {
+        public var errorDescription: String?
+    }
+
+    public var draw: @Sendable (Request) async throws -> Result
+
+    /// Draws in this process: for the CLI, tests and anything that isn't the service.
+    public static let inProcess = Drawing { request in
+        await MainActor.run {
+            var out = Result()
+            for family in request.families {
+                out.images[family.rawValue] = PNGRenderer.render(
+                    spec: request.spec, family: family, context: request.context, colorScheme: request.dark ? .dark : .light
+                )
+            }
+            out.overflows = LayoutCheck.overflows(in: request.spec, context: request.context)
+            return out
+        }
+    }
+
+    /// Draws in `executable draw`, the bundled CLI: a request on stdin, a result on stdout.
+    public static func helper(_ executable: URL, timeout: TimeInterval = 20) -> Drawing {
+        Drawing { request in
+            let input = try JSONEncoder().encode(request)
+            return try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Swift.Result { try run(executable, input, timeout) })
+                }
+            }
+        }
+    }
+
+    private static func run(_ executable: URL, _ input: Data, _ timeout: TimeInterval) throws -> Result {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["draw"]
+        let stdin = Pipe(), stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        // If the helper dies early, writing to it must fail with an error instead of a signal.
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try process.run()
+        let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
+        // Write from another thread: both pipes can fill up, and then neither side would move.
+        DispatchQueue.global().async {
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+            try? stdin.fileHandleForWriting.close()
+        }
+        let output = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        timer.cancel()
+        guard process.terminationStatus == 0, process.terminationReason == .exit,
+              let result = try? JSONDecoder().decode(Result.self, from: output) else {
+            throw Failure(errorDescription: "Drawing the widget failed. Simplify the layout and try again.")
+        }
+        return result
+    }
+}
