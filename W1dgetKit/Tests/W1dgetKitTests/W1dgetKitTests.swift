@@ -1398,6 +1398,8 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         #expect(ahead("Math.floor(now / 60000)", minutes: 180).count == 60)
         // A countdown that ends within the first minute.
         #expect(ahead("now >= 120000 ? 'done' : 'soon'").first?.date.timeIntervalSince1970 == 120)
+        // One that ends between two looks is found to the minute.
+        #expect(ahead("now >= 47 * 60000 ? 'done' : 'soon'", minutes: 1440).map(\.date.timeIntervalSince1970) == [47 * 60])
         // Something that changes once a day is drawn at that moment only.
         #expect(ahead("Math.floor(now / 86400000)", minutes: 1440).map(\.date.timeIntervalSince1970) == [86400])
         #expect(ahead("'still'").isEmpty && ahead("Math.random()").isEmpty)
@@ -1415,7 +1417,10 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         try store.save(other)
         let spec = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(mine.spec)) as? [String: Any])
 
-        let change = try #require(ToolScope(path: ToolScope(job: "a", widget: mine.id).address("/mcp")))
+        let changing = UUID(), making = UUID()
+        try store.beginJob(changing, changing: mine.id)
+        try store.beginJob(making, changing: nil)
+        let change = try #require(ToolScope(path: ToolScope(job: changing, widget: mine.id).address("/mcp")))
         #expect(change.widget == mine.id)
         _ = try await server.callTool("get_widget", ["id": mine.id.uuidString], scope: change)
         let list = try await server.callTool("list_widgets", [:], scope: change)
@@ -1423,18 +1428,82 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         for (tool, args) in [("get_widget", ["id": other.id.uuidString]), ("update_widget", ["id": other.id.uuidString, "spec": spec]),
                              ("create_widget", ["spec": spec]), ("delete_widget", ["id": mine.id.uuidString]),
                              ("sample_data_source", ["command": "date"])] as [(String, [String: Any])] {
-            await #expect(throws: WidgetMCPServer.ToolError.self) { try await server.callTool(tool, args, scope: change) }
+            await #expect(throws: (any Error).self) { try await server.callTool(tool, args, scope: change) }
         }
 
         // A new widget: one, and then only that one.
-        let make = ToolScope(job: "b", widget: nil)
+        let make = ToolScope(job: making, widget: nil)
         await #expect(throws: WidgetMCPServer.ToolError.self) { try await server.callTool("get_widget", ["id": mine.id.uuidString], scope: make) }
+        // One that doesn't hold together costs nothing: the agent corrects it and goes on.
+        await #expect(throws: WidgetMCPServer.ToolError.self) { try await server.callTool("create_widget", ["spec": ["name": "Empty", "layouts": []]], scope: make) }
         _ = try await server.callTool("create_widget", ["spec": spec], scope: make)
         #expect(store.list().count == 3)
-        await #expect(throws: WidgetMCPServer.ToolError.self) { try await server.callTool("create_widget", ["spec": spec], scope: make) }
+        await #expect(throws: JobError.self) { try await server.callTool("create_widget", ["spec": spec], scope: make) }
+        // A job nobody started can do nothing.
+        await #expect(throws: JobError.self) { try await server.callTool("create_widget", ["spec": spec], scope: ToolScope(job: UUID(), widget: nil)) }
         // An unreadable id never means "everything".
         #expect(ToolScope(path: "/mcp?job=c&widget=x")?.widget != nil)
         #expect(ToolScope(path: "/mcp") == nil)
+    }
+
+    @Test func stoppedJobsSaveNothingMoreAndAreUndone() async throws {
+        let (store, dir) = tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = WidgetMCPServer(store: store)
+        func spec(_ name: String) throws -> [String: Any] {
+            let spec = WidgetSpec(name: name, layouts: [], script: "function render() { return <text>a</text> }",
+                                  parameters: [.init(id: "n", title: "N", type: .number, defaultValue: .number(1), min: 1, max: 5)])
+            return try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(spec)) as? [String: Any])
+        }
+        // A name that looks like another widget's id leads nowhere.
+        let doc = WidgetDocument(prompts: [], spec: try WidgetMCPServer.decodeSpec(try spec("Trap (id: \(UUID().uuidString))")))
+        try store.save(doc)
+        let id = doc.id.uuidString
+
+        // Saves, options included, are taken back together.
+        var job = UUID()
+        try store.beginJob(job, changing: doc.id)
+        var scope = ToolScope(job: job, widget: doc.id)
+        _ = try await server.callTool("update_widget", ["id": id, "spec": try spec("One")], scope: scope)
+        _ = try await server.callTool("save_variant", ["id": id, "name": "Tokyo", "values": ["n": 2]], scope: scope)
+        await #expect(throws: WidgetMCPServer.ToolError.self) { try await server.callTool("save_variant", ["id": id, "name": "Oslo", "values": ["n": 9]], scope: scope) }
+        #expect(store.endJob(job)?.hasSaved == true)
+        await #expect(throws: JobError.self) { try await server.callTool("update_widget", ["id": id, "spec": try spec("Late")], scope: scope) }
+        #expect(throws: JobError.self) { try store.save(doc, forJob: job, isNew: false) }
+        #expect(try store.undoJob(job, note: "Undo") == .undone)
+        #expect(store.load(doc.id)?.spec == doc.spec && store.load(doc.id)?.variants.isEmpty == true)
+
+        // An edit made during the run is what undoing goes back to; one made after it stays.
+        job = UUID()
+        try store.beginJob(job, changing: doc.id)
+        scope = ToolScope(job: job, widget: doc.id)
+        _ = try await server.callTool("update_widget", ["id": id, "spec": try spec("Two")], scope: scope)
+        var edited = try #require(store.load(doc.id))
+        edited.spec.name = "Mine"
+        try store.save(edited)
+        _ = try await server.callTool("update_widget", ["id": id, "spec": try spec("Three")], scope: scope)
+        #expect(try store.undoJob(job, note: "Undo") == .undone)
+        #expect(store.load(doc.id)?.spec.name == "Mine")
+        _ = try await server.callTool("update_widget", ["id": id, "spec": try spec("Four")], scope: scope)
+        edited.spec.name = "Newer"
+        try store.save(edited)
+        #expect(try store.undoJob(job, note: "Undo") == .changedSince)
+        #expect(store.load(doc.id)?.spec.name == "Newer")
+
+        // Deleted during the run: it stays deleted.
+        store.delete(doc.id)
+        await #expect(throws: (any Error).self) { try await server.callTool("update_widget", ["id": id, "spec": try spec("Back")], scope: scope) }
+        #expect(store.list().isEmpty)
+
+        // A new widget disappears again.
+        job = UUID()
+        try store.beginJob(job, changing: nil)
+        _ = try await server.callTool("create_widget", ["spec": try spec("New")], scope: ToolScope(job: job, widget: nil))
+        #expect(store.list().count == 1 && store.job(job)?.widget == store.list().first?.id)
+        #expect(try store.undoJob(job, note: "Undo") == .undone)
+        #expect(store.list().isEmpty)
+        store.forgetAllJobs()
+        #expect(store.job(job) == nil)
     }
 
     @Test func widgetsCannotUseTheirOwnServer() async {

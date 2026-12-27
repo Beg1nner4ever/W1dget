@@ -77,8 +77,8 @@ public enum LocalAgent: String, Codable, CaseIterable, Sendable, Identifiable {
 public enum AgentEvent: Hashable, Sendable {
     /// It called one of W1dget's tools, by the tool's plain name.
     case tool(String)
-    /// A widget was saved.
-    case saved(UUID)
+    /// A widget may have been saved: time to read the job's record.
+    case saved
     /// Its latest words to the user.
     case message(String)
     case failed(String)
@@ -125,13 +125,9 @@ public enum AgentEvent: Hashable, Sendable {
         (object["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
     }
 
-    /// Finds `Created widget "…" (id: …)` in a tool's reply.
+    /// Whether a tool's reply says it saved something.
     private static func saved(in content: Any?) -> [AgentEvent] {
         let texts = (content as? [[String: Any]])?.compactMap { $0["text"] as? String } ?? (content as? String).map { [$0] } ?? []
-        return texts.compactMap { text in
-            guard text.hasPrefix("Created widget") || text.hasPrefix("Updated widget"),
-                  let range = text.range(of: #"(?<=\(id: )[0-9A-Fa-f-]{36}(?=\))"#, options: .regularExpression) else { return nil }
-            return UUID(uuidString: String(text[range])).map(AgentEvent.saved)
-        }
+        return texts.contains { text in ["Created widget", "Updated widget", "Saved variant"].contains(where: text.hasPrefix) } ? [.saved] : []
     }
 }

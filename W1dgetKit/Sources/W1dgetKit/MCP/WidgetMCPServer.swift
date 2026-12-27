@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 /// MCP (Model Context Protocol) server that lets any AI client design widgets.
 ///
@@ -25,8 +24,6 @@ public final class WidgetMCPServer: Sendable {
     let statusNote: @Sendable () async -> String?
     /// Called with the name a client gives itself when it connects.
     let onClient: @Sendable (String) async -> Void
-    /// The widget each scoped run has made.
-    private let made = OSAllocatedUnfairLock<[String: UUID]>(initialState: [:])
 
     public init(store: SpecStore, resolver: DataResolver = DataResolver(), drawing: Drawing = .inProcess,
                 statusNote: @escaping @Sendable () async -> String? = { nil },
@@ -253,14 +250,13 @@ public final class WidgetMCPServer: Sendable {
             let spec = try Self.decodeSpec(args["spec"])
             var doc = WidgetDocument(prompts: [], spec: spec)
             if let request = Self.nonEmpty(args["request"]) { doc.prompts.append(request) }
-            if let scope { made.withLock { [id = doc.id] in $0[scope.job] = id } }
-            return try await saveAndValidate(doc, verb: "Created")
+            return try await saveAndValidate(doc, isNew: true, scope: scope)
 
         case "update_widget":
             var doc = try loadDocument(args)
             doc.spec = try Self.decodeSpec(args["spec"])
             if let request = Self.nonEmpty(args["request"]) { doc.prompts.append(request) }
-            return try await saveAndValidate(doc, verb: "Updated")
+            return try await saveAndValidate(doc, isNew: false, scope: scope)
 
         case "preview_widget":
             let spec: WidgetSpec
@@ -284,7 +280,10 @@ public final class WidgetMCPServer: Sendable {
             }
             guard !families.isEmpty else { throw ToolError("The spec has no layouts to render.") }
             let dark = (args["appearance"] as? String) == "dark"
-            let resolver = instance.map { self.resolver.owned(by: $0.document.id, in: store) } ?? self.resolver
+            // An unsaved widget's scripts get a store of their own, gone after the preview.
+            let scratch = SpecStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("w1dget-preview-\(UUID().uuidString)"))
+            defer { try? FileManager.default.removeItem(at: scratch.root) }
+            let resolver = instance.map { self.resolver.owned(by: $0.document.id, in: store) } ?? self.resolver.owned(by: UUID(), in: scratch)
             var resolved = await resolver.resolve(spec, storedState: instance.map { store.loadState($0.id) },
                                                   parameters: instance?.parameterValues)
                 .merged(withFallback: cached)
@@ -350,7 +349,7 @@ public final class WidgetMCPServer: Sendable {
             } else {
                 doc.variants.append(variant)
             }
-            try store.save(doc)
+            try commit(doc, isNew: false, scope: scope)
             let instance = WidgetInstance(document: doc, variant: variant)
             // New values mean different data: drop what was fetched for the old ones.
             store.removeCachedData(for: variant.id)
@@ -393,17 +392,18 @@ public final class WidgetMCPServer: Sendable {
     // MARK: - Helpers
 
     /// The one widget a scoped run may touch: the one it changes, or the one it made.
-    private func widget(of scope: ToolScope) -> UUID? { scope.widget ?? made.withLock { $0[scope.job] } }
+    private func widget(of scope: ToolScope) -> UUID? { scope.widget ?? store.job(scope.job)?.widget }
 
     /// Keeps a run started inside the app to the widget it was asked for. Its request, or a widget
     /// that came from someone else, may try to talk it into more.
     private func check(_ name: String, _ args: [String: Any], _ scope: ToolScope?) throws {
         guard let scope else { return }
         guard LocalAgent.tools.contains(name) else { throw ToolError("\(name) isn't available here.") }
+        guard store.job(scope.job)?.isEnded == false else { throw JobError.ended }
         let mine = widget(of: scope)
         switch name {
         case "create_widget":
-            if let mine { throw ToolError("This request is about one widget. Change it with update_widget, id \(mine.uuidString).") }
+            if let mine { throw JobError.alreadyMade(mine) }
         case "get_widget", "update_widget", "save_variant", "preview_widget":
             if name == "preview_widget", args["spec"] != nil { return }
             guard let mine, UUID(uuidString: Self.nonEmpty(args["id"]) ?? "") == mine else {
@@ -418,10 +418,20 @@ public final class WidgetMCPServer: Sendable {
         }
     }
 
-    func saveAndValidate(_ doc: WidgetDocument, verb: String) async throws -> ToolResult {
+    private func commit(_ doc: WidgetDocument, isNew: Bool, scope: ToolScope?) throws {
+        if let scope { try store.save(doc, forJob: scope.job, isNew: isNew) } else { try store.save(doc) }
+    }
+
+    func saveAndValidate(_ doc: WidgetDocument, isNew: Bool, scope: ToolScope? = nil) async throws -> ToolResult {
+        var doc = doc
         if let problem = Self.structuralProblem(doc.spec) { throw ToolError("Invalid spec: \(problem)") }
         let fetched = await resolver.owned(by: doc.id, in: store).resolve(doc.spec, storedState: store.loadState(doc.id))
-        try store.save(doc)
+        // Fetching took a while; the person may have deleted the widget or added sets of options.
+        if !isNew {
+            guard let current = store.load(doc.id) else { throw JobError.deleted }
+            doc.variants = current.variants
+        }
+        try commit(doc, isNew: isNew, scope: scope)
         store.saveCache(fetched, for: doc.id)
         let rendered = await resolver.render(doc.spec, context: fetched)
         let ctx = rendered.context
@@ -432,7 +442,7 @@ public final class WidgetMCPServer: Sendable {
         let overflows: [String]
         do { overflows = try await drawing.draw(.init(spec: rendered.spec, context: ctx)).overflows } catch { overflows = [error.localizedDescription] }
         return .text("""
-        \(verb) widget "\(doc.spec.name)" (id: \(doc.id.uuidString)). Sizes: \(sizes).
+        \(isNew ? "Created" : "Updated") widget "\(doc.spec.name)" (id: \(doc.id.uuidString)). Sizes: \(sizes).
 
         \(Self.dataReport(spec: rendered.spec, context: ctx, id: doc.id, layoutProblems: overflows))\(note)
         """)
@@ -539,6 +549,9 @@ public final class WidgetMCPServer: Sendable {
                 throw ToolError("'\(key)' must be a number.")
             }
             out[key] = param.coerce(json)
+            if param.type == .number, let number = out[key]?.doubleValue, !param.allows(number) {
+                throw ToolError("'\(key)' must be \([param.min.map { "at least \($0.formatted())" }, param.max.map { "at most \($0.formatted())" }].compactMap { $0 }.joined(separator: " and ")).")
+            }
         }
         return out
     }
@@ -587,19 +600,19 @@ public final class WidgetMCPServer: Sendable {
 /// Limits a client to one job: making one widget, or changing the given one. The app puts it in
 /// the address it hands to the agent it starts (`/mcp?job=<id>&widget=<id>`).
 public struct ToolScope: Hashable, Sendable {
-    public var job: String
+    public var job: UUID
     public var widget: UUID?
 
-    public init(job: String, widget: UUID?) { self.job = job; self.widget = widget }
+    public init(job: UUID, widget: UUID?) { self.job = job; self.widget = widget }
 
     init?(path: String) {
         let items = URLComponents(string: path)?.queryItems ?? []
-        guard let job = items.first(where: { $0.name == "job" })?.value, !job.isEmpty else { return nil }
+        guard let job = items.first(where: { $0.name == "job" }) else { return nil }
         // An id that can't be read must not open up everything else.
-        self.init(job: job, widget: items.first { $0.name == "widget" }.map { UUID(uuidString: $0.value ?? "") ?? UUID() })
+        self.init(job: UUID(uuidString: job.value ?? "") ?? UUID(), widget: items.first { $0.name == "widget" }.map { UUID(uuidString: $0.value ?? "") ?? UUID() })
     }
 
     public func address(_ endpoint: String) -> String {
-        "\(endpoint)?job=\(job)" + (widget.map { "&widget=\($0.uuidString)" } ?? "")
+        "\(endpoint)?job=\(job.uuidString)" + (widget.map { "&widget=\($0.uuidString)" } ?? "")
     }
 }

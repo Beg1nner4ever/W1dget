@@ -273,8 +273,23 @@ struct VersionThumb: View {
 /// that exact text. One at a time, and Allow works only once its end has been on screen.
 struct PermissionCard: View {
     @Environment(AppModel.self) private var model
+    let document: WidgetDocument
+
+    var body: some View {
+        let pending = model.pendingCommands(document)
+        if let command = pending.first {
+            // What was read belongs to this widget and this text: any other starts from nothing.
+            CommandReview(document: document, command: command, count: pending.count).id([document.id.uuidString, command])
+        }
+    }
+}
+
+private struct CommandReview: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let document: WidgetDocument
+    let command: String
+    let count: Int
     @State private var showsCommand = false
     @State private var isDeclined = false
     @State private var sawEnd = false
@@ -282,29 +297,24 @@ struct PermissionCard: View {
     private let maxHeight: CGFloat = 170
 
     var body: some View {
-        let pending = model.pendingCommands(document)
-        if let command = pending.first {
-            VStack(alignment: .leading, spacing: 12) {
-                if isDeclined {
-                    HStack {
-                        Text("“\(document.spec.name)” isn't allowed to run its command, so it has nothing to show.").lineLimit(2)
-                        Spacer()
-                        Button("Review") { isDeclined = false }.buttonStyle(.soft)
-                    }
-                } else {
-                    question(command, count: pending.count)
-                    if showsCommand { text(command) }
-                    buttons(command)
+        VStack(alignment: .leading, spacing: 12) {
+            if isDeclined {
+                HStack {
+                    Text("“\(document.spec.name)” isn't allowed to run its command, so it has nothing to show.").lineLimit(2)
+                    Spacer()
+                    Button("Review") { isDeclined = false }.buttonStyle(.soft)
                 }
+            } else {
+                question
+                if showsCommand { text }
+                buttons
             }
-            .padding(16)
-            .background(Theme.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            // The next command is read by itself.
-            .onChange(of: command) { showsCommand = false; sawEnd = false; textHeight = 0 }
         }
+        .padding(16)
+        .background(Theme.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private func question(_ command: String, count: Int) -> some View {
+    private var question: some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: "hand.raised.fill").font(.system(size: 20)).foregroundStyle(Theme.warning).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
@@ -324,7 +334,7 @@ struct PermissionCard: View {
         }
     }
 
-    private func text(_ command: String) -> some View {
+    private var text: some View {
         VStack(alignment: .leading, spacing: 8) {
             ScrollView {
                 CodeBlock(text: CommandApprovals.readable(command))
@@ -338,19 +348,25 @@ struct PermissionCard: View {
             .coordinateSpace(name: "command")
             .scrollIndicators(.visible)
             .frame(height: min(maxHeight, max(40, textHeight)))
-            if !sawEnd, !voiceOver {
+            // Always one line, so that Allow doesn't move away from the pointer as it becomes available.
+            if sawEnd {
+                Label("That's the whole command.", systemImage: "checkmark").foregroundStyle(Theme.secondary)
+            } else if voiceOver {
+                // VoiceOver reads the text without scrolling it, so there the user says when it's done.
+                Button("I've heard the whole command") { sawEnd = true }.buttonStyle(.plainLink)
+            } else {
                 Label("Scroll to the end to allow it.", systemImage: "arrow.down").foregroundStyle(Theme.warning)
             }
         }
     }
 
-    private func buttons(_ command: String) -> some View {
+    private var buttons: some View {
         HStack(spacing: 10) {
             Button("Delete widget…") { model.pendingDeletion = document }.buttonStyle(.plainLink(Theme.danger))
             Spacer()
             Button("Don't allow") { isDeclined = true; showsCommand = false }.buttonStyle(.soft)
             if showsCommand {
-                Button("Allow") { model.approve([command], for: document) }.buttonStyle(.soft(.main)).disabled(!sawEnd && !voiceOver)
+                Button("Allow") { model.approve([command], for: document) }.buttonStyle(.soft(.main)).disabled(!sawEnd)
             } else {
                 Button("See the command") { showsCommand = true }.buttonStyle(.soft(.main))
             }

@@ -52,19 +52,20 @@ struct ImportSheet: View {
         let spec = item.spec, sources = spec.dataSources
         var out: [(String, String, Bool)] = []
         let sites = Self.sites(in: spec)
-        let scripted = sources.contains { $0.isScript && $0.script.contains("fetch") }
+        // What a script does can't be told from its text, so say what any script could do.
+        let scripted = sources.contains(where: \.isScript)
         if !sites.isEmpty {
-            out.append(("globe", "Goes online: \(sites.prefix(6).formatted(.list(type: .and)))\(sites.count > 6 || scripted ? ", and maybe other websites" : "").", false))
-        } else if scripted || !spec.imageURLTemplates.isEmpty {
+            out.append(("globe", "Names these websites: \(sites.prefix(6).formatted(.list(type: .and)))\(sites.count > 6 ? ", and \(sites.count - 6) more" : "").", false))
+        } else if !scripted, !spec.imageURLTemplates.isEmpty || sources.contains(where: { !$0.isCommand }) {
             out.append(("globe", "Goes online, without saying where.", true))
         }
+        if scripted { out.append(("curlybraces", "Contains a script. It can contact any website and send you notifications, starting when you add it.", true)) }
         let commands = Set(sources.filter(\.isCommand).map(\.command))
         let allowed = commands.filter(model.isApproved)
-        if commands.count > allowed.count { out.append(("hand.raised", "Wants to run a command on your Mac. You're asked separately, and nothing runs before that.", true)) }
-        if !allowed.isEmpty { out.append(("hand.raised", "Runs a command you have already allowed.", true)) }
+        if commands.count > allowed.count { out.append(("hand.raised", "Wants to run a command on your Mac. The command waits until you have seen and allowed it.", true)) }
+        if !allowed.isEmpty { out.append(("hand.raised", "Runs a command you have already allowed, starting when you add it.", true)) }
         let keys = Set(sources.flatMap(\.secretNames)).sorted()
-        if !keys.isEmpty { out.append(("key", "Uses your key \(keys.formatted(.list(type: .and))), only for the website you gave it.", true)) }
-        if sources.contains(where: { $0.isScript && $0.script.contains("notify") }) { out.append(("bell", "Can send you notifications.", false)) }
+        if !keys.isEmpty { out.append(("key", "Uses your key \(keys.formatted(.list(type: .and))), starting when you add it. A key only goes to the website you gave it.", true)) }
         if out.isEmpty { out.append(("checkmark.circle", "Works by itself. It doesn't go online or read anything on your Mac.", false)) }
         return out
     }

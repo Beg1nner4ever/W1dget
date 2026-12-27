@@ -291,14 +291,14 @@ private final class Harness {
         #expect(AgentEvent.parse(#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it"},{"type":"tool_use","name":"mcp__w1dget__create_widget","input":{}}]}}"#)
             == [.message("On it"), .tool("create_widget")])
         #expect(AgentEvent.parse(#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Created widget \"Moon (id: x)\" (id: D1C6640E-C2E1-40C2-8775-5E9C3F475CA0). Sizes: small."}]}]}}"#)
-            == [.saved(id)])
+            == [.saved])
         #expect(AgentEvent.parse(#"{"type":"result","is_error":true,"result":"Not logged in"}"#) == [.failed("Not logged in")])
         #expect(AgentEvent.parse(#"{"type":"result","is_error":false,"result":"Done"}"#) == [.message("Done")])
     }
 
     @Test func readsCodexOutput() {
         #expect(AgentEvent.parse(#"{"type":"item.started","item":{"type":"mcp_tool_call","server":"w1dget","tool":"preview_widget","result":null}}"#) == [.tool("preview_widget")])
-        #expect(AgentEvent.parse(#"{"type":"item.completed","item":{"type":"mcp_tool_call","tool":"update_widget","result":{"content":[{"type":"text","text":"Updated widget \"Moon\" (id: D1C6640E-C2E1-40C2-8775-5E9C3F475CA0). Sizes: small."}]}}}"#) == [.saved(id)])
+        #expect(AgentEvent.parse(#"{"type":"item.completed","item":{"type":"mcp_tool_call","tool":"update_widget","result":{"content":[{"type":"text","text":"Updated widget \"Moon\" (id: D1C6640E-C2E1-40C2-8775-5E9C3F475CA0). Sizes: small."}]}}}"#) == [.saved])
         #expect(AgentEvent.parse(#"{"type":"turn.failed","error":{"message":"usage limit"}}"#) == [.failed("usage limit")])
     }
 

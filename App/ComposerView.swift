@@ -161,9 +161,19 @@ struct JobRow: View {
     private var subtitle: String {
         switch job.state {
         case .working, .stopping: "“\(job.request)”"
-        case .stopped: "“\(job.request)”" + (!job.hasSaved ? "" : job.isChange ? " Your widget is as it was." : " The unfinished widget is below.")
+        case .stopped: "“\(job.request)”" + leftBehind
         case .done: job.reply.isEmpty ? "“\(job.request)”" : job.reply
-        case .failed(let why): why
+        case .failed(let why): why + leftBehind
+        }
+    }
+
+    /// What a run that didn't finish means for the widget.
+    private var leftBehind: String {
+        switch job.undo {
+        case .undone?: job.isChange ? " Your widget is as it was." : " Nothing was added."
+        case .changedSince?: " The widget was changed meanwhile, so it was left as it is."
+        case .nothingToUndo?: ""
+        case nil: job.hasSaved ? " The unfinished widget is below." : ""
         }
     }
 }

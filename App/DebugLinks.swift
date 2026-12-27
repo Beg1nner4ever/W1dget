@@ -24,10 +24,35 @@ extension AppModel {
         case "import": openFile(URL(fileURLWithPath: value("path")))
         case "accept": if let item = imports.first { add(item.spec, note: "Opened from a file"); imports = [] }
         case "stop": maker.jobs.last.map { maker.stop($0.id) }
+        case "whenSaved":
+            Task {
+                while maker.jobs.last?.hasSaved == false { try? await Task.sleep(for: .milliseconds(100)) }
+                if value("do") == "quit" { NSApp.terminate(nil) } else { maker.jobs.last.map { maker.stop($0.id) } }
+            }
         case "ask":
             LocalAgent.allCases.forEach { UserDefaults.standard.set(true, forKey: AppModel.agreement($0)) }
             ask(value("text"), changing: selection) {}
         case "size": NSApp.windows.first { $0.title != "" }?.setContentSize(NSSize(width: Double(value("w")) ?? 1120, height: Double(value("h")) ?? 740))
+        case "click", "scroll":
+            // Points from the top left of the window in a snapshot; `w` picks the window.
+            let windows = NSApp.windows.filter { $0.isVisible && $0.frame.width > 200 }
+            guard let window = windows[safe: Int(value("w")) ?? 0], let x = Double(value("x")), let y = Double(value("y")) else { return }
+            let point = NSPoint(x: x, y: window.frame.height - y)
+            if url.lastPathComponent == "scroll" {
+                var view = window.contentView?.superview?.hitTest(point)
+                while let current = view, !(current is NSScrollView) { view = current.superview }
+                guard let scroll = view as? NSScrollView, let document = scroll.documentView else { return print("nothing to scroll") }
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? document.frame.height - scroll.contentView.bounds.height : 0))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            } else {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                    NSApp.postEvent(event, atStart: false)
+                }
+            }
+        case "settings":
+            guard let menu = NSApp.mainMenu?.items.first?.submenu, let index = menu.items.firstIndex(where: { $0.keyEquivalent == "," }) else { return }
+            menu.performActionForItem(at: index)
         case "snapshot":
             for (index, window) in NSApp.windows.filter({ $0.isVisible && $0.frame.width > 200 }).enumerated() {
                 guard let view = window.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
@@ -37,5 +62,9 @@ extension AppModel {
         default: break
         }
     }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 #endif

@@ -20,10 +20,10 @@ final class WidgetMaker {
         /// The widget being changed, or the one that was made once it exists.
         var widget: UUID?
         let isChange: Bool
-        /// The design before the change, to go back to.
-        var original: WidgetSpec?
         /// It saved something: a run can also end with only an explanation.
         var hasSaved = false
+        /// What came of putting things back, after a run that didn't end well.
+        var undo: JobUndo?
         let startedAt = Date()
         var stage = Stage.thinking { didSet { furthest = max(furthest, stage.rawValue) } }
         /// Agents go back to drawing after a look; the bar only moves forward.
@@ -65,8 +65,9 @@ final class WidgetMaker {
     var preferred: LocalAgent {
         didSet { UserDefaults.standard.set(preferred.rawValue, forKey: "preferredAgent") }
     }
-    /// Called when a job has ended, however it ended.
-    @ObservationIgnored var onEnd: (Job) -> Void = { _ in }
+    /// Called when a job has ended, however it ended. Says what came of putting things back, if it tried.
+    @ObservationIgnored var onEnd: (Job) -> JobUndo? = { _ in nil }
+    @ObservationIgnored private let store: SpecStore
     @ObservationIgnored private var runs: [UUID: Run] = [:]
 
     /// The process of a job. It exists before it's launched, and must not be told to end until then.
@@ -83,7 +84,9 @@ final class WidgetMaker {
         }
     }
 
-    init() {
+    init(store: SpecStore) {
+        self.store = store
+        store.forgetAllJobs()
         preferred = UserDefaults.standard.string(forKey: "preferredAgent").flatMap(LocalAgent.init) ?? .claude
     }
 
@@ -102,29 +105,35 @@ final class WidgetMaker {
     func make(_ request: String, changing widget: WidgetDocument? = nil, endpoint: String) {
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !request.isEmpty, let agent, let tool = installed?[agent] else { return }
-        if let widget { jobs.removeAll { $0.isChange && $0.widget == widget.id && runs[$0.id] == nil } }
-        let job = Job(agent: agent, request: request, widget: widget?.id, isChange: widget != nil, original: widget?.spec)
+        if let widget { jobs.filter { $0.isChange && $0.widget == widget.id }.forEach { dismiss($0.id) } }
+        var job = Job(agent: agent, request: request, widget: widget?.id, isChange: widget != nil)
+        do { try store.beginJob(job.id, changing: widget?.id) } catch { job.state = .failed("W1dget couldn't get started. \(error.localizedDescription)") }
         jobs.append(job)
-        run(job, tool: tool, endpoint: ToolScope(job: job.id.uuidString, widget: widget?.id).address(endpoint))
+        guard job.state == .working else { return }
+        run(job, tool: tool, endpoint: ToolScope(job: job.id, widget: widget?.id).address(endpoint))
     }
 
     /// Ends a run. The job stays, so that nothing the user typed is lost.
     func stop(_ id: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }), let run = runs[id] else { return }
         jobs[index].state = .stopping
+        // First the service: from here nothing is saved, however long the agent takes to end.
+        store.endJob(id)
         run.stop()
     }
 
     func dismiss(_ id: UUID) {
         guard runs[id] == nil else { return }
         jobs.removeAll { $0.id == id }
+        store.forgetJob(id)
     }
 
-    /// Before the app quits: ends every run, waits a moment for them, and says which ones they were.
+    /// Before the app quits: ends every run and says which ones they were.
     func stopAll() -> [Job] {
         let unfinished = jobs.filter { runs[$0.id] != nil }
+        unfinished.forEach { store.endJob($0.id) }
         runs.values.forEach { $0.stop() }
-        let deadline = Date().addingTimeInterval(1.5)
+        let deadline = Date().addingTimeInterval(0.3)
         while runs.values.contains(where: \.process.isRunning), Date() < deadline { usleep(20_000) }
         for run in runs.values where run.process.isRunning { kill(run.process.processIdentifier, SIGKILL) }
         return unfinished
@@ -184,16 +193,24 @@ final class WidgetMaker {
         for event in AgentEvent.parse(line) {
             switch event {
             case .tool(let name): if let stage = Stage(tool: name) { jobs[index].stage = stage }
-            case .saved(let widget): jobs[index].widget = widget; jobs[index].hasSaved = true
+            case .saved: note(store.job(id), at: index)
             case .message(let text): jobs[index].reply = text
             case .failed(let why): if jobs[index].state == .working { jobs[index].state = .failed(Self.explain(why, jobs[index].agent)) }
             }
         }
     }
 
+    private func note(_ record: JobRecord?, at index: Int) {
+        guard let record else { return }
+        jobs[index].widget = record.widget
+        jobs[index].hasSaved = record.hasSaved
+    }
+
     private func finish(_ id: UUID, failure: String?) {
         runs[id] = nil
+        let record = store.endJob(id)
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        note(record, at: index)
         let job = jobs[index]
         switch job.state {
         case .stopping: jobs[index].state = .stopped
@@ -207,7 +224,8 @@ final class WidgetMaker {
             }
         case .stopped, .done, .failed: break
         }
-        onEnd(jobs[index])
+        let undo = onEnd(jobs[index])
+        if let index = jobs.firstIndex(where: { $0.id == id }) { jobs[index].undo = undo }
     }
 
     /// The few failures people can fix themselves, in words that say how.

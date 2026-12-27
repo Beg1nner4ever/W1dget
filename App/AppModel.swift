@@ -11,7 +11,7 @@ import WidgetKit
 final class AppModel {
     let store = SpecStore()
     let service: ServiceManager
-    let maker = WidgetMaker()
+    let maker: WidgetMaker
     private let approvals = CommandApprovals()
     /// Draws scripts. It has no command runner: commands only ever run in the service.
     private let resolver = DataResolver()
@@ -69,13 +69,14 @@ final class AppModel {
         store.prepareDirectories()
         settings = store.loadSettings()
         service = ServiceManager(store: store)
+        maker = WidgetMaker(store: store)
         documents = store.list()
         watchers = [
             DirectoryWatcher(store.specsDirectory) { [weak self] in self?.reload() },
             DirectoryWatcher(store.cacheDirectory, coalesce: 0.2) { [weak self] in self?.dataChanged() },
             DirectoryWatcher(store.root, coalesce: 0.2) { [weak self] in self?.service.refresh() },
         ].compactMap { $0 }
-        maker.onEnd = { [weak self] in self?.ended($0) }
+        maker.onEnd = { [weak self] in self?.ended($0) ?? nil }
     }
 
     /// Called once the window is up. SwiftUI creates the model in the middle of its first update,
@@ -102,7 +103,7 @@ final class AppModel {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         guard let agent = maker.agent else { showsConnect = true; return }
         service.refresh()
-        guard service.state == .running, settings.mcpEnabled, case .listening? = service.status?.mcp else {
+        guard service.state == .running, settings.mcpEnabled, service.status?.mcp == .listening(port: settings.mcpPort) else {
             errorMessage = service.state == .starting ? "W1dget is still starting. Try again in a few seconds."
                 : "Making widgets needs W1dget's background service, with agents allowed. Turn them on in Settings."
             return
@@ -128,24 +129,33 @@ final class AppModel {
         ask(job.request, changing: job.isChange ? job.widget : nil) { [maker] in maker.dismiss(job.id) }
     }
 
-    private func ended(_ job: WidgetMaker.Job) {
-        // A change that was stopped halfway leaves the widget as it was.
-        if job.state == .stopped { putBack(job, note: "Stopped a change") }
+    private func ended(_ job: WidgetMaker.Job) -> JobUndo? {
+        // Stopping leaves everything as it was, and so does a change that failed halfway. A new
+        // widget that was nearly there when its agent gave up is worth keeping.
+        let undo = job.state == .stopped || (job.state != .done && job.isChange) ? putBack(job, note: "Undid an unfinished change") : nil
         reload()
-        guard job.state == .done, !NSApp.isActive else { return }
+        guard job.state == .done, !NSApp.isActive else { return undo }
         let name = documents.first { $0.id == job.widget }?.spec.name ?? "Your widget"
         WidgetNotifier.post(title: job.isChange ? "\(name) is updated" : "\(name) is ready", body: job.reply)
+        return undo
     }
 
     func undo(_ job: WidgetMaker.Job) {
-        putBack(job, note: "Undid a change")
+        if putBack(job, note: "Undid a change") == .changedSince {
+            errorMessage = "This widget has been changed again since, so it was left as it is. Its earlier versions are still there to go back to."
+        }
         maker.dismiss(job.id)
     }
 
-    private func putBack(_ job: WidgetMaker.Job, note: String) {
-        guard job.hasSaved, let original = job.original, let id = job.widget, var doc = store.load(id), doc.spec != original else { return }
-        doc.spec = original
-        save(doc, note: note)
+    @discardableResult
+    private func putBack(_ job: WidgetMaker.Job, note: String) -> JobUndo? {
+        let made = store.job(job.id)?.after
+        var result: JobUndo?
+        attempt("Couldn't put the widget back.") { result = try store.undoJob(job.id, note: note) }
+        guard result == .undone, let made else { return result }
+        if store.load(made.id) != nil { fetch(made.id) }
+        revokeUnused(in: made.spec)
+        return result
     }
 
     /// The app is about to close with agents still at work.
@@ -304,10 +314,14 @@ final class AppModel {
     func delete(_ doc: WidgetDocument) {
         store.delete(doc.id)
         reload()
-        // Its permission goes with it, unless another widget runs the same.
-        let used = Set(documents.flatMap(\.spec.dataSources).map(\.command))
-        for source in doc.spec.dataSources where source.isCommand && !used.contains(source.command) { approvals.revoke(source.command) }
+        revokeUnused(in: doc.spec)
         reloadDesktop()
+    }
+
+    /// A widget's permissions go with it, unless another widget runs the same.
+    private func revokeUnused(in spec: WidgetSpec) {
+        let used = Set(documents.flatMap(\.spec.dataSources).map(\.command))
+        for source in spec.dataSources where source.isCommand && !used.contains(source.command) { approvals.revoke(source.command) }
     }
 
     func restore(_ version: WidgetVersion, in doc: WidgetDocument) {

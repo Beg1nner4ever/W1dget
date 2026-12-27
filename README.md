@@ -26,7 +26,7 @@ it off in W1dget's settings or in System Settings > Login Items.
 
 - **In the app.** With [Claude Code](https://claude.com/claude-code) or
   [Codex](https://openai.com/codex) installed and signed in, type a request and press Create. It
-  runs on your own account, works on that one widget, and can't reach your files.
+  runs on your own account, with W1dget's tools only, and works on that one widget.
 - **From the app you already talk to.** Choose File > Connect an App and press Connect next to
   Claude Code, Codex, Claude, Cursor or VS Code. Then ask there: "make me a widget with...".
 - **From the gallery.** No agent needed. Most have options, such as your city.
@@ -66,7 +66,8 @@ The files in [Gallery](Gallery) are complete examples.
   take it back.
 - A widget someone sends you does nothing until you add it. The app first tells you which websites
   it names and whether it wants to run commands or use your keys.
-- A widget can't use W1dget's own tools, and can't read what other widgets have stored.
+- A widget's scripts can't use W1dget's own tools or read what other widgets have stored.
+- Stopping a request takes back what it had saved, unless you changed the widget meanwhile.
 - API keys are stored in the macOS Keychain. Agents see their names, never their values, and the
   widget process never receives them.
 

@@ -122,7 +122,18 @@ public enum ScriptEngine {
         var out: [(date: Date, output: Output)] = [], last = picture(now), date = next(1800, after: start)
         while date < end, out.count < 24 {
             let output = draw(date)
-            if picture(output) != last { out.append((date, output)); last = picture(output) }
+            if picture(output) != last {
+                // It changed somewhere since the last look: narrow that down to the minute.
+                var before = max(minute, date.addingTimeInterval(-1800)), changed = (date: date, output: output)
+                while changed.date.timeIntervalSince(before) > 60 {
+                    let middle = next(60, after: before.addingTimeInterval(changed.date.timeIntervalSince(before) / 2 - 60))
+                    let drawn = draw(middle)
+                    if picture(drawn) == last { before = middle } else { changed = (middle, drawn) }
+                }
+                out.append(changed)
+                last = picture(changed.output)
+                if picture(output) != last { out.append((date, output)); last = picture(output) }
+            }
             date = date.addingTimeInterval(1800)
         }
         return out

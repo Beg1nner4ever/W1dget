@@ -279,10 +279,11 @@ struct OptionField: View {
                     .onChange(of: draft) { problem = nil }
                     .onChange(of: value, initial: true) { if !focused { draft = value.plainText } }
             case .choice:
-                Picker(parameter.label, selection: Binding(get: { value.plainText }, set: { set(.string($0)) })) {
+                let picker = Picker(parameter.label, selection: Binding(get: { value.plainText }, set: { set(.string($0)) })) {
                     ForEach(parameter.options, id: \.self) { Text($0).tag($0) }
-                }
-                .labelsHidden().fixedSize()
+                }.labelsHidden()
+                // As wide as its longest choice, but never wider than the sidebar.
+                ViewThatFits(in: .horizontal) { picker.fixedSize(); picker }
             case .toggle:
                 Toggle(parameter.label, isOn: Binding(get: { value == .bool(true) }, set: { set(.bool($0)) })).labelsHidden().toggleStyle(.switch).controlSize(.small)
             }
