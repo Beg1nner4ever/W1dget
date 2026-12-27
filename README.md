@@ -1,76 +1,85 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="W1dget icon"></p>
+
 # W1dget
 
-W1dget is a local desktop widget runtime for AI agents.
+Ask your coding agent for a desktop widget and it appears on your Mac.
 
-The goal is simple: ask your coding agent for a useful desktop widget, approve the right level of trust, and have the widget appear on your Mac without hand-editing configs or learning a widget framework.
+W1dget is a free, open source macOS app with an MCP server. Claude Code, Codex, Cursor or any
+other MCP client describes a widget, and W1dget draws it as a real macOS widget (WidgetKit), so
+it sits on the desktop and in Notification Center next to Apple's own.
 
-Examples:
+The MCP server runs as a background service. You can close the app: agents stay connected and
+widgets keep updating.
 
-- "Create a widget that shows whether my house lights are on."
-- "Show the closest Burger Kings with a small map."
-- "Make a launch countdown widget from this project plan."
-- "Show open PRs that need my review."
+## Install
 
-W1dget is not using Apple's WidgetKit. It focuses on a richer desktop surface where widgets can be designed with web technology and rendered locally in controlled desktop panels.
+There is no download yet, so you build it. You need macOS 14 or later, a recent Xcode,
+and XcodeGen (`brew install xcodegen`).
 
-## Product Shape
+```sh
+git clone https://github.com/Beg1nner4ever/W1dget.git
+cd W1dget
+cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set your team and prefix
+./scripts/install.sh
+```
 
-W1dget has three parts:
+The first launch adds a background item named W1dget, which macOS tells you about. You can turn
+it off in W1dget's settings or in System Settings > Login Items.
 
-1. **W1dget app** - the native Mac workbench for onboarding, trust, previews, settings, and widget management.
-2. **W1dget runtime** - the always-available local service that restores widgets after login, sleep, restart, display changes, or app relaunch.
-3. **W1dget MCP server** - the agent-facing API that lets Claude Code, Codex, Cursor, and other MCP clients create, update, preview, and publish widgets.
+## Connect an agent
 
-The first platform target is macOS. Windows and Linux are planned as secondary targets with platform-specific runtimes.
+Click **connect agent** in the app, or run one of these:
 
-## Agent Experience
+```sh
+claude mcp add --scope user --transport http w1dget http://127.0.0.1:47631/mcp
+codex mcp add w1dget --url http://127.0.0.1:47631/mcp
+```
 
-The setup experience should feel like this:
+For clients that only start a command (stdio), use:
 
-1. Install W1dget.
-2. Open "Connect your agent."
-3. Pick Claude Code, Codex, Cursor, or Manual MCP.
-4. W1dget configures the local MCP server or gives one copyable command.
-5. W1dget tests the connection.
-6. Ask your agent to create a widget.
-7. The widget appears, subject to your trust settings.
+```sh
+/Applications/W1dget.app/Contents/Helpers/w1dget-mcp mcp
+```
 
-No JSON, ports, or MCP details should be required for the default journey.
+Then ask for something: "make me a widget with the top Hacker News stories". To place it,
+right-click the desktop, choose Edit Widgets, find W1dget and drag in a size.
 
-## Trust Model
+## What a widget can do
 
-W1dget is delegated publishing software, not manual approval software.
+- Show data from a web API, a shell command, or a small JavaScript that shapes either
+- Use text, images, charts, gauges, shapes, timers and buttons, from small to extra large
+- Follow light and dark mode, or always stay in one of them
+- Refresh on a schedule, or run live every few seconds while the display is on
+- Have variants, such as one weather widget for several cities
 
-Users can allow agents to directly publish safe widgets while still requiring approval for new powers:
+[Examples](Examples) has complete ones.
 
-- visual-only widgets
-- already-approved read-only data sources
-- new network domains
-- location access
-- files and folders
-- private connectors
-- outside-world actions, such as turning off lights
+## Safety
 
-New capabilities break the direct-publish lane and ask the user for consent.
+- The server listens on 127.0.0.1 only and refuses requests that come from web pages.
+- A shell command runs only after you have read that exact text in the app and allowed it. If an
+  agent changes the command, you are asked again.
+- API keys are stored in the macOS Keychain. Agents see their names, never their values, and the
+  widget process never receives them.
 
-## Repository Status
+An allowed command runs as you, with your permissions. Allow only what you understand.
 
-This repository is at the product-runtime vertical slice stage.
+## How it works
 
-The original technical spike is archived in `Old Poc/`. Current development happens from the root package.
+The app and the service are one program. launchd runs the service at login and restarts it if it
+stops. The service answers agents, fetches data and runs allowed commands. The widget extension
+is sandboxed and reads the results from a shared folder. Pictures for `preview_widget` are drawn
+in a short-lived helper, so a bad layout can't take the service down.
 
-Implemented locally:
+## Credits
 
-- productized `.w1dget` bundle store
-- persisted widget runtime state
-- WebKit desktop panels
-- direct-publish trust logic
-- local MCP HTTP server
-- Claude Code, Codex, and Cursor setup actions
-- launch-at-login foundation
-- local package/sign/notary script
+W1dget is built on the engine of [WidgetForge](https://github.com/PycKamil/WidgetForge) by Kamil
+Pyć (MIT). Its spec format, renderer and MCP tools come from there. W1dget adds the background
+service, the per-widget light or dark setting, refresh buttons that also run commands, a scheduler
+that sleeps until something is due, and a new app.
 
-## Quick Links
+The typeface is IBM Plex Mono (SIL Open Font License, see `Fonts/OFL.txt`).
 
-- [Specification](SPEC.md)
-- [Quickstart](QUICKSTART.md)
+## License
+
+[MIT](LICENSE)

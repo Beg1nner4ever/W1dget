@@ -1,13 +1,51 @@
-# w1dget
+# W1dget
 
-Local Mac desktop widgets that AI agents can create and publish. Swift package with three parts: `W1dget` (app), `W1dgetCore` (runtime) and `W1dgetMCP` (local MCP server). `SPEC.md` is the product spec.
+Native macOS widgets made by AI agents over MCP. Public repo: no personal data, keys, team IDs or
+real widget content in the code, examples or screenshots.
 
-- `swift build`, `swift test`, `swift run W1dget`, `swift run w1dget-mcp` (http://127.0.0.1:47631/mcp)
-- `bash Scripts/package-macos.sh` builds the app; it signs and notarizes only when the variables in `QUICKSTART.md` are set.
+## Commands
 
-## Rules
-- Widgets are WebKit panels, not Apple's WidgetKit.
-- A widget that asks for a new power (network domain, location, files, private connector, real-world action) always needs the user's consent. Never widen the direct-publish path.
-- The MCP server listens on localhost only.
-- Setup must not require the user to touch JSON, ports or MCP details.
-- `Old Poc/` is reference only. Do not build on it.
+| What | Command |
+| --- | --- |
+| Engine tests | `cd W1dgetKit && swift test` |
+| Build and install the app | `./scripts/install.sh` (needs `Config/Local.xcconfig`) |
+| Restart the service | `launchctl kickstart -k gui/$(id -u)/com.beg1nner.w1dget.service` |
+| Service log | `log stream --predicate 'subsystem == "W1dget"'` |
+| Check a look | `open -g -a W1dget --args -look dark` (quit the app first) |
+| Redraw the icon | `swift scripts/icon.swift` |
+
+`W1dget.xcodeproj` is generated from `project.yml`. Edit that file, never the project.
+
+## Layout
+
+- `W1dgetKit/`: spec, data, rendering, MCP server, service engine, and the `w1dget` CLI
+- `App/`: the app; `main.swift` runs the service instead when started with `--service`
+- `WidgetExtension/`: the sandboxed WidgetKit extension
+- `Service/w1dget.service.plist`: the launchd job that `SMAppService` registers
+
+App, service and extension talk only through files in the App Group folder.
+
+## Traps
+
+- Never lay out SwiftUI or touch AppKit in the service. macOS then registers it as the running
+  app, and opening W1dget fails with error -600. Draw through `Drawing.helper`.
+- SwiftPM marks executables as built for macOS 14, and macOS gives those older system colors.
+  Judge pictures from the Xcode build, or restamp the binary as `DrawingTests` does.
+- The extension must not see secrets. Anything using `{{secret:...}}` or a command is fetched by
+  the service.
+- Never approve a command on the user's behalf, in code or while testing. Approval is for the
+  exact text.
+- Do not log command text or output.
+- An empty `NSToolbar` swallows clicks in the title bar. Use real toolbar items.
+- `W1DGET_PARAM_*` is the variable name for parameters; `WF_PARAM_*` stays for imported widgets.
+
+## Design
+
+Follow the beg1nner look: IBM Plex Mono, yellow `#D4FF00` for fills only (it is unreadable as
+text on paper), `[ bracket ]` buttons, `// kicker` labels, no looping animations. Everything is in
+`App/Theme.swift`.
+
+## License
+
+The engine comes from WidgetForge (MIT, Kamil Pyć). Keep the copyright line in `LICENSE` and the
+credit in the README.
