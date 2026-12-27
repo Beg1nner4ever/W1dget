@@ -1473,6 +1473,18 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         #expect(try store.undoJob(job, note: "Undo") == .undone)
         #expect(store.load(doc.id)?.spec == doc.spec && store.load(doc.id)?.variants.isEmpty == true)
 
+        // Another city's data doesn't stay behind under the old name.
+        var withCity = doc
+        withCity.variants = [WidgetVariant(name: "City", values: ["n": .number(1)])]
+        try store.save(withCity)
+        job = UUID()
+        try store.beginJob(job, changing: doc.id)
+        let city = withCity.variants[0].id
+        _ = try await server.callTool("save_variant", ["id": id, "name": "City", "variantId": city.uuidString, "values": ["n": 3]], scope: ToolScope(job: job, widget: doc.id))
+        #expect(store.loadCache(city) != nil)
+        #expect(try store.undoJob(job, note: "Undo") == .undone)
+        #expect(store.loadCache(city) == nil && store.load(doc.id)?.variants == withCity.variants)
+
         // An edit made during the run is what undoing goes back to; one made after it stays.
         job = UUID()
         try store.beginJob(job, changing: doc.id)

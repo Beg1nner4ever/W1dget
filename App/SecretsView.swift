@@ -5,11 +5,13 @@ import WidgetKit
 /// Settings → Secrets: API keys that specs use as `{{secret:NAME}}`. Values go straight to the
 /// Keychain and are never shown again, sent to AI clients, or written to specs.
 struct SecretsSettingsView: View {
+    @Environment(AppModel.self) private var model
     private let store = SecretStore.keychain
     @DeveloperMode private var developer
     @State private var secrets: [SecretInfo] = []
     @State private var selection: String?
     @State private var editing: SecretDraft?
+    @State private var deleting: SecretInfo?
     @State private var error: String?
 
     var body: some View {
@@ -30,7 +32,7 @@ struct SecretsSettingsView: View {
                         }
                         Spacer()
                         Button("Edit") { editing = SecretDraft(editing: secret) }
-                        Button(role: .destructive) { delete(secret) } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { deleting = secret } label: { Image(systemName: "trash") }
                             .help("Delete \(secret.name)")
                     }
                     .buttonStyle(.borderless)
@@ -53,6 +55,12 @@ struct SecretsSettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear(perform: reload)
+        .confirmationDialog("Delete the key \(deleting?.name ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { secret in
+            Button("Delete", role: .destructive) { delete(secret) }
+        } message: { secret in
+            let users = model.documents.filter { $0.spec.dataSources.contains { $0.secretNames.contains(secret.name) } }.map(\.spec.name)
+            Text(users.isEmpty ? "None of your widgets uses it." : "\(users.formatted(.list(type: .and))) can't update without it.")
+        }
         .sheet(item: $editing) { draft in
             SecretEditor(draft: draft) { info, value in
                 try store.save(info, value: value)

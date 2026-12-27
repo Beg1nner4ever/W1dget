@@ -354,6 +354,8 @@ public final class WidgetMCPServer: Sendable {
             // New values mean different data: drop what was fetched for the old ones.
             store.removeCachedData(for: variant.id)
             let fetched = await resolver.owned(by: doc.id, in: store).resolve(doc.spec, storedState: store.loadState(variant.id), parameters: instance.parameterValues)
+            // Undone, stopped or changed while fetching: this data belongs to values that are gone.
+            guard store.load(doc.id)?.variants.first(where: { $0.id == variant.id })?.values == variant.values else { throw JobError.changedMeanwhile }
             store.saveCache(fetched, for: variant.id)
             let rendered = await resolver.render(doc.spec, context: store.context(fetched, for: instance))
             await onChange(doc.id)

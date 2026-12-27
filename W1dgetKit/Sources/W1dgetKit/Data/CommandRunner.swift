@@ -199,9 +199,10 @@ public struct CommandApprovals: @unchecked Sendable {
 
     /// The spec's commands that still need approval.
     public func pending(in spec: WidgetSpec) -> [String] {
-        var seen = Set<String>()
+        // Compared by bytes, as approvals are: Swift calls some differing texts equal.
+        var seen = Set<Data>()
         return spec.dataSources.filter(\.isCommand).map(\.command)
-            .filter { !isApproved($0) && seen.insert($0).inserted }
+            .filter { !isApproved($0) && seen.insert(Data($0.utf8)).inserted }
     }
 
     private static let textsKey = "approvedCommandTexts"

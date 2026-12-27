@@ -153,7 +153,7 @@ final class AppModel {
         var result: JobUndo?
         attempt("Couldn't put the widget back.") { result = try store.undoJob(job.id, note: note) }
         guard result == .undone, let made else { return result }
-        if store.load(made.id) != nil { fetch(made.id) }
+        store.load(made.id)?.instances.forEach { fetch($0.id) }
         revokeUnused(in: made.spec)
         return result
     }

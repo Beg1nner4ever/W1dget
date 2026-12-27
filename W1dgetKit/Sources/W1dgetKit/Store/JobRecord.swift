@@ -18,13 +18,14 @@ public struct JobRecord: Codable, Sendable {
 }
 
 public enum JobError: LocalizedError {
-    case ended, alreadyMade(UUID), notItsWidget, deleted
+    case ended, alreadyMade(UUID), notItsWidget, deleted, changedMeanwhile
 
     public var errorDescription: String? {
         switch self {
         case .ended: "This request was stopped. Nothing more is saved for it."
         case .alreadyMade(let id): "This request is about one widget. Change it with update_widget, id \(id.uuidString)."
         case .notItsWidget: "This request can't change that widget."
+        case .changedMeanwhile: "This was changed or removed while its data loaded. Read it again with get_widget."
         case .deleted: "The person deleted this widget. Don't make it again."
         }
     }
@@ -107,6 +108,10 @@ extension SpecStore {
             if var before = record.before {
                 let kept = Set(before.variants.map(\.id))
                 for variant in after.variants where !kept.contains(variant.id) { deleteInstanceData(variant.id) }
+                // Data fetched for other values, such as another city, mustn't show under the old ones.
+                for variant in before.variants where after.variants.first(where: { $0.id == variant.id })?.values != variant.values {
+                    removeCachedData(for: variant.id)
+                }
                 before.createdAt = current.createdAt
                 try save(before, note: note)
             } else {

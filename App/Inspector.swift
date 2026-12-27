@@ -325,9 +325,13 @@ struct SourceDetails: View {
         let health = context?.sourceHealth[source.id]
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 8) {
+                Text(source.isCommand ? "Command" : source.isScript ? "Script" : "Address").font(Theme.small).foregroundStyle(Theme.secondary)
                 CodeBlock(text: source.isCommand ? source.command : source.isScript ? source.script : source.url)
                 if let error = health?.lastError { Text(error).foregroundStyle(Theme.danger).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
-                if let value = context?.values[source.id] { CodeBlock(text: value.sample(limit: 1500)) }
+                if let value = context?.values[source.id] {
+                    Text("Latest result, long lists and texts shortened").font(Theme.small).foregroundStyle(Theme.secondary)
+                    CodeBlock(text: value.sample(limit: 1500))
+                }
             }
             .padding(.top, 6)
         } label: {

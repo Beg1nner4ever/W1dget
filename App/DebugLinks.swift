@@ -34,6 +34,8 @@ extension AppModel {
             ask(value("text"), changing: selection) {}
         case "size": NSApp.windows.first { $0.title != "" }?.setContentSize(NSSize(width: Double(value("w")) ?? 1120, height: Double(value("h")) ?? 740))
         case "click", "scroll":
+            // Allowing a command is up to the user, so never click while one is waiting on screen.
+            if url.lastPathComponent == "click", let selected, !pendingCommands(selected).isEmpty { return print("a command is waiting: not clicking") }
             // Points from the top left of the window in a snapshot; `w` picks the window.
             let windows = NSApp.windows.filter { $0.isVisible && $0.frame.width > 200 }
             guard let window = windows[safe: Int(value("w")) ?? 0], let x = Double(value("x")), let y = Double(value("y")) else { return }

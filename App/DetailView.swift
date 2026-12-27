@@ -279,7 +279,7 @@ struct PermissionCard: View {
         let pending = model.pendingCommands(document)
         if let command = pending.first {
             // What was read belongs to this widget and this text: any other starts from nothing.
-            CommandReview(document: document, command: command, count: pending.count).id([document.id.uuidString, command])
+            CommandReview(document: document, command: command, count: pending.count).id([Data(document.id.uuidString.utf8), Data(command.utf8)])
         }
     }
 }
@@ -319,13 +319,13 @@ private struct CommandReview: View {
             Image(systemName: "hand.raised.fill").font(.system(size: 20)).foregroundStyle(Theme.warning).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Let “\(document.spec.name)” run a command on your Mac?\(count > 1 ? " (\(count) to review)" : "")").font(Theme.section).lineLimit(2)
-                if let purpose = document.spec.dataSources.first(where: { $0.command == command && !$0.purpose.isEmpty })?.purpose {
+                if let purpose = document.spec.dataSources.first(where: { $0.command.utf8.elementsEqual(command.utf8) && !$0.purpose.isEmpty })?.purpose {
                     Text("The widget says: “\(purpose)”. W1dget can't check that.").lineLimit(3).help(purpose)
                 } else {
                     Text("The widget doesn't say what it's for.").foregroundStyle(Theme.warning)
                 }
                 Text(showsCommand
-                    ? "Allowing covers exactly this text, in any of your widgets, with the options you set. Take it back any time in Settings."
+                    ? "It can do anything you can, and runs \(schedule). Allowing covers exactly this text, in any of your widgets, with the options you set. Take it back any time in Settings."
                     : "A command can do anything you can: read or change files, and go online. It runs \(schedule), also while this window is closed.")
                     .foregroundStyle(Theme.secondary)
             }

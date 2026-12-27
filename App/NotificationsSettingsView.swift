@@ -10,6 +10,8 @@ struct NotificationsSettingsView: View {
     @State private var records: [WidgetNotificationRecord] = []
     @State private var isBlocked = false
     @State private var shown = 8
+    /// Messages shown in full.
+    @State private var opened: Set<String> = []
 
     private var notificationsEnabled: Binding<Bool> {
         Binding(
@@ -56,9 +58,12 @@ struct NotificationsSettingsView: View {
                             Text(record.createdAt, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
                         }
                         if !record.body.isEmpty {
-                            Text(record.body).font(.callout).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled).help(record.body)
+                            Text(record.body).font(.callout).foregroundStyle(.secondary).lineLimit(opened.contains(record.id) ? nil : 2)
                         }
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { if opened.remove(record.id) == nil { opened.insert(record.id) } }
+                    .accessibilityElement(children: .combine)
                     .contextMenu { Button("Remove", role: .destructive) { remove([record]) } }
                 }
                 if records.count > shown { Button("Show more") { shown += 20 }.buttonStyle(.plainLink) }
@@ -71,8 +76,11 @@ struct NotificationsSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .task { preferences = history.preferences(); await refresh() }
-        // Back from System Settings, or something arrived meanwhile.
+        .task {
+            preferences = history.preferences()
+            while !Task.isCancelled { await refresh(); try? await Task.sleep(for: .seconds(5)) }
+        }
+        // Back from System Settings.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await refresh() } }
     }
 
