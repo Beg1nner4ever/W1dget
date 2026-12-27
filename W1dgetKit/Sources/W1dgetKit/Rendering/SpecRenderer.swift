@@ -48,6 +48,7 @@ public struct SpecBackgroundView: View {
                 }
                 .overlay { if let dim = background.dim { Color.black.opacity(dim) } }
                 .clipped()
+                .contentShape(Rectangle())
         case .system:
             Color(nsColor: .windowBackgroundColor)
         case .solid:
@@ -201,6 +202,8 @@ struct NodeView: View {
                 Color.clear
                     .overlay { Image(nsImage: img).resizable().scaledToFill() }
                     .clipped()
+                    // The cropped part would still take clicks meant for its neighbors.
+                    .contentShape(Rectangle())
             } else {
                 Image(systemName: "photo").foregroundStyle(.secondary)
             }

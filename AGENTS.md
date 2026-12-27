@@ -40,6 +40,8 @@ App, service and extension talk only through files in the App Group folder.
 - `AppModel.init` runs inside SwiftUI's first update. Start nothing there, and never wait for a
   process on the main thread: that ran Sparkle's prompt mid-update and crashed 0.1.0 on its
   second launch. Use `start()`.
+- `.clipped()` hides overflow but still lets it take clicks. Add `.allowsHitTesting(false)` to
+  decorative `scaledToFill` images. Screenshots and accessibility presses do not reveal this.
 - An empty `NSToolbar` swallows clicks in the title bar. Use real toolbar items.
 - `W1DGET_PARAM_*` is the variable name for parameters; `WF_PARAM_*` stays for imported widgets.
 

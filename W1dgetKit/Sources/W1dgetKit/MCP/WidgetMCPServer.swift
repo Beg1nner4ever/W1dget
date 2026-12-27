@@ -10,7 +10,8 @@ import Foundation
 /// the reply. `MCPHTTPServer` serves it over Streamable HTTP; the CLI serves it over stdio.
 public final class WidgetMCPServer: Sendable {
     public static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-    public static let version = "0.1.0"
+    /// The app's version, or "dev" for a plain package build.
+    public static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
     public let store: SpecStore
     let resolver: DataResolver
