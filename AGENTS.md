@@ -9,6 +9,7 @@ real widget content in the code, examples or screenshots.
 | --- | --- |
 | Engine tests | `cd W1dgetKit && swift test` |
 | Build and install the app | `./scripts/install.sh` (needs `Config/Local.xcconfig`) |
+| Build a release | `./scripts/release.sh`, then the steps under Releasing |
 | Restart the service | `launchctl kickstart -k gui/$(id -u)/com.beg1nner.w1dget.service` |
 | Service log | `log stream --predicate 'subsystem == "W1dget"'` |
 | Check a look | `open -g -a W1dget --args -look dark` (quit the app first) |
@@ -38,6 +39,14 @@ App, service and extension talk only through files in the App Group folder.
 - Do not log command text or output.
 - An empty `NSToolbar` swallows clicks in the title bar. Use real toolbar items.
 - `W1DGET_PARAM_*` is the variable name for parameters; `WF_PARAM_*` stays for imported widgets.
+
+## Releasing
+
+1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` and merge.
+2. Run `./scripts/release.sh` on that commit. It needs the update key in the login Keychain and a
+   way to notarize; the script's header explains both.
+3. `gh release create v<version> build/release/W1dget.dmg build/release/appcast.xml`. Keep both
+   file names: the website and installed apps use the `releases/latest/download/` links.
 
 ## Design
 

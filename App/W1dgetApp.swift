@@ -4,6 +4,7 @@ import W1dgetKit
 struct W1dgetApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
+    private let updates = Updates()
 
     var body: some Scene {
         Window("W1dget", id: "main") {
@@ -17,10 +18,15 @@ struct W1dgetApp: App {
         }
         .defaultSize(width: 1120, height: 740)
         .windowToolbarStyle(.unified(showsTitle: false))
-        .commands { W1dgetCommands(model: model) }
+        .commands {
+            W1dgetCommands(model: model)
+            if updates.isAvailable {
+                CommandGroup(after: .appInfo) { Button("Check for Updates…") { updates.check() } }
+            }
+        }
 
         Settings {
-            SettingsView().environment(model)
+            SettingsView(updates: updates).environment(model)
         }
     }
 }

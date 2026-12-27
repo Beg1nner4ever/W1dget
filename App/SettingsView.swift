@@ -2,9 +2,11 @@ import SwiftUI
 import W1dgetKit
 
 struct SettingsView: View {
+    let updates: Updates
+
     var body: some View {
         TabView {
-            GeneralSettingsView().tabItem { Label("General", systemImage: "gearshape") }
+            GeneralSettingsView(updates: updates).tabItem { Label("General", systemImage: "gearshape") }
             SecretsSettingsView().frame(height: 420).tabItem { Label("Keys", systemImage: "key") }
             NotificationsSettingsView().frame(height: 520).tabItem { Label("Notifications", systemImage: "bell") }
         }
@@ -14,7 +16,9 @@ struct SettingsView: View {
 
 struct GeneralSettingsView: View {
     @Environment(AppModel.self) private var model
+    let updates: Updates
     @State private var port = ""
+    @State private var checksForUpdates = false
 
     private var newPort: Int? {
         Int(port).flatMap { (1024...65535).contains($0) && $0 != model.settings.mcpPort ? $0 : nil }
@@ -52,10 +56,17 @@ struct GeneralSettingsView: View {
             } header: { Text("Agents") } footer: {
                 Text("Only programs on this Mac can connect. After changing the port, connect your agents again.").foregroundStyle(.secondary)
             }
+            if updates.isAvailable {
+                Section("Updates") {
+                    Toggle("Check automatically", isOn: $checksForUpdates)
+                        .onChange(of: checksForUpdates) { updates.checksAutomatically = $1 }
+                    LabeledContent("Version \(updates.version)") { Button("Check Now") { updates.check() } }
+                }
+            }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { port = String(model.settings.mcpPort); model.service.refresh() }
+        .onAppear { checksForUpdates = updates.checksAutomatically; port = String(model.settings.mcpPort); model.service.refresh() }
     }
 
     private var status: String {

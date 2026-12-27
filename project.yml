@@ -22,6 +22,9 @@ settings:
 packages:
   W1dgetKit:
     path: W1dgetKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
 
 targets:
   W1dget:
@@ -45,6 +48,8 @@ targets:
     dependencies:
       - package: W1dgetKit
         product: W1dgetKit
+      - package: Sparkle
+        product: Sparkle
       - target: W1dgetWidget
       # stdio MCP bridge for clients that can't speak HTTP (e.g. Claude Desktop).
       - target: w1dget-mcp
@@ -61,6 +66,10 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         ATSApplicationFontsPath: Fonts
+        # Only scripts/release.sh sets the key. Without it the updater stays off, so a copy you
+        # built yourself is never replaced by an official one.
+        SUFeedURL: https://github.com/Beg1nner4ever/W1dget/releases/latest/download/appcast.xml
+        SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
         CFBundleURLTypes:
           - CFBundleURLName: w1dget
             CFBundleURLSchemes: [w1dget]

@@ -13,15 +13,9 @@ widgets keep updating.
 
 ## Install
 
-There is no download yet, so you build it. You need macOS 14 or later, a recent Xcode,
-and XcodeGen (`brew install xcodegen`).
-
-```sh
-git clone https://github.com/Beg1nner4ever/W1dget.git
-cd W1dget
-cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set your team and prefix
-./scripts/install.sh
-```
+Download [W1dget.dmg](https://github.com/Beg1nner4ever/W1dget/releases/latest/download/W1dget.dmg),
+drag W1dget into Applications and open it once. It needs macOS 14 or later and runs on Apple
+silicon and Intel. Updates install from inside the app.
 
 The first launch adds a background item named W1dget, which macOS tells you about. You can turn
 it off in W1dget's settings or in System Settings > Login Items.
@@ -71,12 +65,27 @@ stops. The service answers agents, fetches data and runs allowed commands. The w
 is sandboxed and reads the results from a shared folder. Pictures for `preview_widget` are drawn
 in a short-lived helper, so a bad layout can't take the service down.
 
+## Build it yourself
+
+You need a recent Xcode and XcodeGen (`brew install xcodegen`).
+
+```sh
+git clone https://github.com/Beg1nner4ever/W1dget.git
+cd W1dget
+cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set your team and prefix
+./scripts/install.sh
+```
+
+Copies you build yourself don't update on their own.
+
 ## Credits
 
 W1dget is built on the engine of [WidgetForge](https://github.com/PycKamil/WidgetForge) by Kamil
 Pyć (MIT). Its spec format, renderer and MCP tools come from there. W1dget adds the background
 service, the per-widget light or dark setting, refresh buttons that also run commands, a scheduler
 that sleeps until something is due, and a new app.
+
+Updates use [Sparkle](https://sparkle-project.org) (MIT).
 
 The typeface is IBM Plex Mono (SIL Open Font License, see `Fonts/OFL.txt`).
 

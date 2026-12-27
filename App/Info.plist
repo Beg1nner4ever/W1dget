@@ -37,5 +37,9 @@
 	<string>public.app-category.productivity</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Widgets you approved can read data from devices on your network.</string>
+	<key>SUFeedURL</key>
+	<string>https://github.com/Beg1nner4ever/W1dget/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>$(SPARKLE_PUBLIC_ED_KEY)</string>
 </dict>
 </plist>

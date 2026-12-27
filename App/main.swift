@@ -1,3 +1,4 @@
+import AppKit
 import W1dgetKit
 
 // One executable, two roles. launchd runs it with `--service` as the background service, which
@@ -7,5 +8,6 @@ import W1dgetKit
 if CommandLine.arguments.contains(ServiceControl.argument) {
     BackgroundService.run()
 } else {
+    MainActor.assumeIsolated { InstallLocation.requireApplicationsFolder() }
     W1dgetApp.main()
 }

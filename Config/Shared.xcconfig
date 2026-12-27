@@ -10,4 +10,6 @@ DEVELOPMENT_TEAM =
 
 CODE_SIGN_STYLE = Automatic
 
+SPARKLE_PUBLIC_ED_KEY =
+
 #include? "Local.xcconfig"

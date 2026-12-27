@@ -15,6 +15,7 @@ xcuserdata/
 
 # Personal settings
 Config/Local.xcconfig
+Config/notarize.local.sh
 .claude/settings.local.json
 .DS_Store
 
