@@ -56,6 +56,15 @@ public struct ServiceStatus: Codable, Hashable, Sendable {
         return Self.executablePath(of: pid) == path
     }
 
+    /// Whether it still runs from an app that has since been replaced: an update moves the old one
+    /// aside, so its path is no longer the one it wrote down. Only a restart brings the new version.
+    public var isLeftBehind: Bool {
+        guard let path, !isRunning else { return false }
+        var name = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return false }
+        return String(cString: name) == URL(fileURLWithPath: path).lastPathComponent
+    }
+
     private static func executablePath(of pid: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }

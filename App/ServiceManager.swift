@@ -56,6 +56,8 @@ final class ServiceManager {
         if let status, status.isRunning, let built = status.executableModified,
            let installed = BuildStamp.modificationDate(of: Bundle.main.executableURL), abs(installed.timeIntervalSince(built)) > 1 {
             restart()
+        } else if status?.isLeftBehind == true {
+            restart()
         } else if status?.isRunning != true {
             // Registering already launches it; restarting now would kill it halfway up.
             launch(restart: false)
@@ -89,9 +91,11 @@ final class ServiceManager {
                 if Task.isCancelled || turnedOff { return }
                 try? agent.register()
             }
-            for _ in 0..<40 {
+            for tick in 0..<40 {
                 try? await Task.sleep(for: .milliseconds(250))
-                if Task.isCancelled { return }
+                if Task.isCancelled || turnedOff { return }
+                // Asking to start one that runs but can't be recognized changes nothing. Replace it.
+                if tick == 16, !restart { await Task.detached { _ = ServiceControl.start(restart: true) }.value }
                 if let new = store.loadServiceStatus(), new.isRunning, !restart || new.pid != old { break }
             }
             pending = nil
