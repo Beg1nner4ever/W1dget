@@ -1,10 +1,27 @@
 import Foundation
 
-/// Recognize the documented table/block syntax only. Never round-trip another
-/// service's settings through a serializer (Grok's writer drops comments).
-struct ServerBlock {
+/// W1dget's entry in a settings file that isn't JSON. These files are never written by a
+/// serializer, which would drop comments: only the lines of our own entry change.
+protocol ServerBlock {
+    var address: String? { get }
+    var enabled: Bool { get }
+    /// The app's own limits keep it from making widgets.
+    var isLimited: Bool { get }
+    /// The file with our entry at `endpoint`, or without it. `existing` is nil for a new file.
+    func updating(_ endpoint: String?, existing: Data?, check: SettingsCheck) throws -> Data
+}
+
+/// An address of W1dget's. One limited to a single job or widget must keep its limits, so it doesn't count.
+func isLocal(_ address: String) -> Bool {
+    guard let url = URLComponents(string: address), let host = url.host else { return false }
+    return ["127.0.0.1", "localhost", "[::1]"].contains(host) && url.scheme == "http" && url.path == "/mcp"
+        && url.query == nil && url.fragment == nil && url.user == nil && url.password == nil
+}
+
+/// Goose's extension in its YAML settings. Finds the lines by their layout; `SettingsCheck` then has a real
+/// parser confirm that nothing but our entry changed.
+struct YAMLBlock: ServerBlock {
     private let lines: [String]
-    private let yaml: Bool
     private let newline: String
     private var start: Int?
     private var fields: [Int] = []
@@ -12,118 +29,71 @@ struct ServerBlock {
     private var indent = "  "
     private(set) var address: String?
     private(set) var enabled = true
-
-    static func local(_ address: String) -> Bool {
-        guard let url = URLComponents(string: address), let host = url.host else { return false }
-        return ["127.0.0.1", "localhost", "[::1]"].contains(host) && url.scheme == "http" && url.path == "/mcp"
-    }
-
+    let isLimited = false
     private var urlLine: Int?
     private var enabledLine: Int?
-    private var multiline = false
-    /// The app's own limits on which of our tools it may use.
-    private var allowed: String?, blocked: String?
-    var isLimited: Bool { allowed.map { !$0.contains("\"create_widget\"") && !$0.contains("'create_widget'") } ?? false || blocked?.contains("create_widget") == true }
 
-    init(_ data: Data, yaml: Bool) throws {
+    init(_ data: Data) throws {
         guard let text = String(data: data, encoding: .utf8) else { throw SetupError.invalid }
-        self.yaml = yaml
-        // One kind of line ending only. With a mix, a comment would seem to reach past its own line
-        // and hide the server below it, which removing ours would then take along.
+        // One kind of line ending only, or a comment would seem to reach past its own line.
         let bytes = Array(data), feeds = bytes.filter { $0 == 10 }.count, returns = bytes.filter { $0 == 13 }.count
         let pairs = zip(bytes, bytes.dropFirst()).filter { $0 == 13 && $1 == 10 }.count
         guard returns == pairs, pairs == 0 || pairs == feeds,
-              !yaml || !text.unicodeScalars.contains(where: { ["\u{85}", "\u{2028}", "\u{2029}"].contains($0) }) else { throw SetupError.invalid }
+              !text.unicodeScalars.contains(where: { ["\u{85}", "\u{2028}", "\u{2029}"].contains($0) }) else { throw SetupError.invalid }
         newline = pairs > 0 ? "\r\n" : "\n"
         lines = text.components(separatedBy: newline)
-        var inside = false, inExtensions = false, nested = false
+        var inside = false, inExtensions = false
         var childIndent: Int?
-        var list: WritableKeyPath<ServerBlock, String?>?
         for (i, line) in lines.enumerated() {
-            let item = line.trimmingCharacters(in: .whitespaces)
-            if item.isEmpty || item.hasPrefix("#") { continue }
-            let raw = String(item.prefix { $0 != "#" }).trimmingCharacters(in: .whitespaces)
-            if yaml {
-                let spaces = line.prefix { $0 == " " }.count
-                if spaces == 0 {
-                    inside = false
-                    inExtensions = raw == "extensions:" || raw == "extensions: {}"
-                    if inExtensions {
-                        guard extensions == nil else { throw SetupError.invalid }
-                        extensions = i
-                    } else if raw.hasPrefix("extensions:") || raw.hasPrefix("\"extensions\"") || raw.hasPrefix("'extensions'") {
-                        throw SetupError.invalid
-                    }
-                    continue
+            // A # starts a comment only after a space.
+            let raw = line.replacingOccurrences(of: #"(^|\s)#.*$"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+            if raw.isEmpty { continue }
+            let spaces = line.prefix { $0 == " " }.count
+            if spaces == 0 {
+                inside = false
+                inExtensions = raw == "extensions:" || raw == "extensions: {}"
+                if inExtensions {
+                    guard extensions == nil else { throw SetupError.invalid }
+                    extensions = i
+                } else if raw.hasPrefix("extensions:") || raw.hasPrefix("\"extensions\"") || raw.hasPrefix("'extensions'") {
+                    throw SetupError.invalid
                 }
-                guard inExtensions else { continue }
-                if childIndent == nil { childIndent = spaces; indent = String(repeating: " ", count: spaces) }
-                if spaces == childIndent {
-                    inside = raw == "w1dget:"
-                    if inside {
-                        guard start == nil else { throw SetupError.invalid }
-                        start = i
-                    } else if raw.hasPrefix("w1dget:") || raw.hasPrefix("\"w1dget\"") || raw.hasPrefix("'w1dget'") { throw SetupError.conflict }
-                    continue
-                }
-            } else {
-                // A table-looking line can be part of a multiline string.
-                if item.contains("\"\"\"") || item.contains("'''") { throw SetupError.invalid }
-                if raw.hasPrefix("[") {
-                    let header = raw.replacingOccurrences(of: #"\s*([.\[\]])\s*"#, with: "$1", options: .regularExpression)
-                    let server = #"^\[(?:mcp_servers|"mcp_servers"|'mcp_servers')\.(?:w1dget|"w1dget"|'w1dget')"#
-                    inside = header.range(of: server + #"\]$"#, options: .regularExpression) != nil
-                    nested = header.range(of: server + #"\."#, options: .regularExpression) != nil
-                    if inside {
-                        guard start == nil else { throw SetupError.invalid }
-                        start = i
-                    } else if nested {
-                        fields.append(i)
-                    } else if header.hasPrefix("[[mcp_servers.w1dget") { throw SetupError.conflict }
-                    continue
-                }
-                if !inside && !nested {
-                    if raw.range(of: #"^(mcp_servers|w1dget)\s*[.=]"#, options: .regularExpression) != nil { throw SetupError.conflict }
-                    continue
-                }
+                continue
             }
-            guard inside || nested else { continue }
+            guard inExtensions else { continue }
+            if childIndent == nil { childIndent = spaces; indent = String(repeating: " ", count: spaces) }
+            if spaces == childIndent {
+                inside = raw == "w1dget:"
+                if inside {
+                    guard start == nil else { throw SetupError.invalid }
+                    start = i
+                } else if raw.hasPrefix("w1dget:") || raw.hasPrefix("\"w1dget\"") || raw.hasPrefix("'w1dget'") { throw SetupError.conflict }
+                continue
+            }
+            guard inside else { continue }
             fields.append(i)
-            if !yaml, !nested {
-                if raw.hasPrefix("enabled_tools") { list = \.allowed; allowed = "" } else if raw.hasPrefix("disabled_tools") { list = \.blocked; blocked = "" }
-                if let now = list {
-                    self[keyPath: now]? += raw
-                    if raw.hasSuffix("]") { list = nil }
-                }
-            }
-            let parts = raw.split(separator: yaml ? ":" : "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            guard parts.count == 2 else { multiline = true; continue }
-            let key = parts[0].trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            let parts = raw.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2 else { continue }
             let value = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            if !yaml && (parts[1].hasPrefix("[") && !parts[1].hasSuffix("]") || parts[1].hasPrefix("{") && !parts[1].hasSuffix("}")) {
-                multiline = true
-            }
-            guard !nested else { continue }
-            if key == (yaml ? "uri" : "url") {
-                guard address == nil, Self.local(value) else { throw SetupError.conflict }
+            switch parts[0] {
+            case "uri":
+                guard address == nil, isLocal(value) else { throw SetupError.conflict }
                 address = value
                 urlLine = i
-            } else if key == "enabled" {
+            case "enabled":
                 guard enabledLine == nil, ["true", "false"].contains(value) else { throw SetupError.invalid }
                 enabled = value == "true"
                 enabledLine = i
-            } else if yaml && ((key == "name" && value != "w1dget") || (key == "type" && value != "streamable_http")) {
-                throw SetupError.conflict
+            case "name" where value != "w1dget", "type" where value != "streamable_http": throw SetupError.conflict
+            default: break
             }
         }
-        if (start != nil || !fields.isEmpty) && address == nil { throw SetupError.conflict }
+        if start != nil && address == nil { throw SetupError.conflict }
     }
 
-    func updating(_ endpoint: String?, cli: URL?, app: String, path: String?, existing: Data?) throws -> Data {
-        if let existing { try validate(existing, cli: cli, app: app, path: path) }
+    func updating(_ endpoint: String?, existing: Data?, check: SettingsCheck) throws -> Data {
         var result = lines
         if let endpoint, let urlLine, let address {
-            // Keep the user's timeouts, comments, tool allowlists and approval choices.
             func replace(_ index: Int, _ old: String, _ new: String) throws {
                 guard let range = result[index].range(of: old) else { throw SetupError.invalid }
                 result[index].replaceSubrange(range, with: new)
@@ -131,88 +101,108 @@ struct ServerBlock {
             try replace(urlLine, address, endpoint)
             if !enabled, let enabledLine { try replace(enabledLine, "false", "true") }
         } else if let endpoint {
-            if yaml {
-                if extensions == nil {
-                    if result.last == "" { result.removeLast() }
-                    result += ["extensions:", ""]
-                }
-                let index = extensions ?? (result.count - 2)
-                result[index] = result[index].replacingOccurrences(of: "extensions: {}", with: "extensions:")
-                let entry = ["w1dget:", "  type: streamable_http", "  name: w1dget", "  enabled: true", "  uri: \"\(endpoint)\""]
-                result.insert(contentsOf: entry.map { indent + $0 }, at: index + 1)
-            } else {
+            if extensions == nil {
                 if result.last == "" { result.removeLast() }
-                result += ["[mcp_servers.w1dget]", "url = \"\(endpoint)\"", ""]
+                result += ["extensions:", ""]
             }
+            let index = extensions ?? (result.count - 2)
+            result[index] = result[index].replacingOccurrences(of: "extensions: {}", with: "extensions:")
+            let entry = ["w1dget:", "  type: streamable_http", "  name: w1dget", "  enabled: true", "  uri: \"\(endpoint)\""]
+            result.insert(contentsOf: entry.map { indent + $0 }, at: index + 1)
         } else if let start {
-            guard !multiline else { throw SetupError.invalid }
             for i in ([start] + fields).sorted(by: >) { result.remove(at: i) }
-            if yaml, let index = extensions {
+            if let index = extensions {
                 let next = result.dropFirst(index + 1).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
                 if next?.first != " " { result[index] = result[index].replacingOccurrences(of: "extensions:", with: "extensions: {}") }
             }
         }
         let updated = Data(result.joined(separator: newline).utf8)
-        if existing != nil || yaml { try validate(updated, cli: cli, app: app, path: path) }
+        try check.yaml(from: existing ?? Data(), to: updated, was: address, becomes: endpoint)
         return updated
     }
+}
 
-    /// The CLI's own parser validates TOML without rewriting it. A private
-    /// working directory and HOME keep project settings and sign-ins out.
-    private func validate(_ data: Data, cli: URL?, app: String, path: String?) throws {
-        let fm = FileManager.default
-        let folder = fm.temporaryDirectory.appendingPathComponent("w1dget-config-\(UUID().uuidString)")
-        try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? fm.removeItem(at: folder) }
-        let process = Process()
-        process.environment = ["HOME": folder.path, "CFFIXED_USER_HOME": folder.path,
-                               "PATH": path ?? "/usr/bin:/bin", "CI": "1", "NO_COLOR": "1"]
-        process.currentDirectoryURL = folder
-        process.standardOutput = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        if yaml {
-            // macOS ships Psych. Parse syntax only, never instantiate YAML objects.
-            let ruby = "/usr/bin/ruby"
-            guard fm.isExecutableFile(atPath: ruby) else { throw SetupError.validation }
-            process.executableURL = URL(fileURLWithPath: ruby)
-            process.arguments = ["--disable=gems", "-rpsych", "-e", """
-            docs = Psych.parse_stream(STDIN.read).children
-            exit 1 if docs.length > 1
-            root = docs.first&.root
-            exit 1 if root && !root.mapping?
-            def check(node)
-              return unless node
-              # Taking our entry out could leave a reference without its target.
-              exit 1 if node.alias? || (node.respond_to?(:anchor) && node.anchor)
-              if node.mapping?
-                keys = node.children.each_slice(2).map { |key, _| key.value }
-                exit 1 if keys.uniq.length != keys.length
-              end
-              node.children&.each { |child| check(child) }
-            end
-            check(root)
-            """]
-            let file = folder.appendingPathComponent("config.yaml")
-            try SettingsFile.save(data, to: file, replacing: nil)
-            process.standardInput = try FileHandle(forReadingFrom: file)
-        } else {
-            guard let cli else { throw SetupError.validation }
+/// Has a real parser look at settings, in a private folder: no project settings, no sign-ins.
+struct SettingsCheck {
+    let cli: URL?, app: String, path: String?
+
+    /// The app's own parser, which only reads.
+    func toml(_ data: Data) throws {
+        guard let cli else { throw SetupError.validation }
+        try inPrivate { folder in
             let dir = folder.appendingPathComponent("." + app)
-            try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
             try SettingsFile.save(data, to: dir.appendingPathComponent("config.toml"), replacing: nil)
-            process.executableURL = cli
-            process.arguments = ["mcp", "list", "--json"]
+            // Grok exits successfully even on malformed settings, but says so. Codex warns about other things there.
+            return try run(cli, ["mcp", "list", "--json"], in: folder, mustBeSilent: app == "grok")
         }
-        // Grok exits successfully even on malformed TOML, but emits a diagnostic.
-        let errors = Pipe()
+    }
+
+    /// Both versions, compared by the parser that comes with macOS: apart from our entry they must say the same.
+    func yaml(from old: Data, to new: Data, was: String?, becomes: String?) throws {
+        let ruby = URL(fileURLWithPath: "/usr/bin/ruby")
+        guard FileManager.default.isExecutableFile(atPath: ruby.path) else { throw SetupError.validation }
+        try inPrivate { folder in
+            for (name, data) in [("old", old), ("new", new)] { try SettingsFile.save(data, to: folder.appendingPathComponent(name), replacing: nil) }
+            return try run(ruby, ["--disable=gems", "-rpsych", "-rdate", "-e", Self.script, was ?? "", becomes ?? ""], in: folder, mustBeSilent: false)
+        }
+    }
+
+    private static let script = """
+    def check(node)
+      return unless node
+      # Taking our entry out could leave a reference without its target.
+      exit 1 if node.alias? || (node.respond_to?(:anchor) && node.anchor)
+      if node.mapping?
+        keys = node.children.each_slice(2).map { |key, _| key.scalar? ? key.value : exit(1) }
+        exit 1 if keys.uniq.length != keys.length
+      end
+      node.children&.each { |child| check(child) }
+    end
+    def load(name)
+      text = File.read(name, encoding: "UTF-8")
+      docs = Psych.parse_stream(text).children
+      exit 1 if docs.length > 1
+      root = docs.first&.root
+      exit 1 if root && !root.mapping? && !(root.scalar? && root.value == "")
+      check(root)
+      all = Psych.safe_load(text, permitted_classes: [Date, Time, Symbol]) || {}
+      list = all.delete("extensions") || {}
+      exit 1 unless list.is_a?(Hash)
+      ours = list.delete("w1dget")
+      exit 1 unless ours.nil? || ours.is_a?(Hash)
+      uri = ours&.delete("uri")
+      ours&.delete("enabled")
+      [all, list, uri, ours]
+    end
+    a, b = load("old"), load("new")
+    exit 1 unless a[0] == b[0] && a[1] == b[1] && a[2].to_s == ARGV[0] && b[2].to_s == ARGV[1]
+    exit 1 if a[3] && b[3] && a[3] != b[3]
+    """
+
+    private func inPrivate(_ body: (URL) throws -> Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("w1dget-config-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard try body(folder) else { throw SetupError.invalid }
+    }
+
+    private func run(_ tool: URL, _ arguments: [String], in folder: URL, mustBeSilent: Bool) throws -> Bool {
+        let process = Process(), errors = Pipe()
+        process.executableURL = tool
+        process.arguments = arguments
+        process.environment = ["HOME": folder.path, "CFFIXED_USER_HOME": folder.path, "PATH": path ?? "/usr/bin:/bin", "CI": "1", "NO_COLOR": "1"]
+        process.currentDirectoryURL = folder
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
         process.standardError = errors
         try process.run()
         let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: deadline)
         defer { deadline.cancel() }
-        var diagnostic = false
-        while !errors.fileHandleForReading.availableData.isEmpty { diagnostic = true }
+        var said = false
+        while !errors.fileHandleForReading.availableData.isEmpty { said = true }
         process.waitUntilExit()
-        guard process.terminationStatus == 0, app != "grok" || !diagnostic else { throw SetupError.invalid }
+        return process.terminationStatus == 0 && !(mustBeSilent && said)
     }
 }

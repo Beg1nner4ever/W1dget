@@ -102,7 +102,7 @@ public struct AgentApp: Identifiable, Sendable {
             do {
                 switch format {
                 case .toml, .goose:
-                    let block = try ServerBlock(data, yaml: id == "goose")
+                    let block = try block(data)
                     guard let address = block.address else { return .found }
                     return address == endpoint && block.enabled && !block.isLimited ? .connected : .outdated
                 default:
@@ -132,6 +132,8 @@ public struct AgentApp: Identifiable, Sendable {
                            path: String? = ProcessInfo.processInfo.environment["PATH"]) async throws {
         try edit(endpoint: endpoint, bridge: bridge, home: home, path: path, remove: true)
     }
+
+    private func block(_ data: Data) throws -> any ServerBlock { id == "goose" ? try YAMLBlock(data) : try TOMLBlock(data) }
 
     private var allowsComments: Bool {
         if case .json(_, _, _, let comments) = format { return comments }
@@ -176,10 +178,10 @@ public struct AgentApp: Identifiable, Sendable {
             let new: Data
             switch format {
             case .toml, .goose:
-                let block = try ServerBlock(old ?? Data(), yaml: id == "goose")
+                let block = try block(old ?? Data())
                 if remove && block.address == nil { return }
                 if !remove && block.address == endpoint && block.enabled { return }
-                new = try block.updating(remove ? nil : endpoint, cli: tool(home: home, path: path), app: id, path: path, existing: old)
+                new = try block.updating(remove ? nil : endpoint, existing: old, check: SettingsCheck(cli: tool(home: home, path: path), app: id, path: path))
             default:
                 let root = try AgentJSON(old ?? Data("{}".utf8), comments: allowsComments)
                 let servers = try root.child(section) ?? AgentJSON(Data("{}".utf8))
@@ -187,7 +189,7 @@ public struct AgentApp: Identifiable, Sendable {
                 if let current {
                     if !remove && matches(current.object, endpoint: endpoint, bridge: bridge) { return }
                     if case .json(_, let key, _, _) = format {
-                        guard let address = current.object[key] as? String, ServerBlock.local(address),
+                        guard let address = current.object[key] as? String, isLocal(address),
                               current.object["command"] == nil else { throw SetupError.conflict }
                     } else {
                         guard let command = current.object["command"] as? String,

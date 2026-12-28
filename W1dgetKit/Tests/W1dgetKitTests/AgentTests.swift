@@ -186,7 +186,8 @@ struct AgentTests {
         await #expect(throws: SetupError.self) { try await home.connect(app) }
         #expect(try home.read(file) == before + "broken = [")
         try home.put(file, ours + "\nenabled_tools = [\n \"create_widget\",\n]\n")
-        await #expect(throws: SetupError.self) { try await home.disconnect(app) }
+        try await home.disconnect(app)
+        #expect(try home.read(file) == "\n", "lists over several lines go too")
     }
 
     @Test func gooseYAML() async throws {
@@ -217,7 +218,7 @@ struct AgentTests {
 
     /// A comment ending in the other kind of line ending once hid the next server, which then went too.
     @Test(arguments: ["codex", "goose"])
-    func refusesMixedLineEndings(_ id: String) async throws {
+    func mixedLineEndings(_ id: String) async throws {
         let home = Home()
         defer { home.remove() }
         let app = try #require(AgentApp.all.first { $0.id == id })
@@ -226,9 +227,14 @@ struct AgentTests {
             ? (".codex/config.toml", "model = \"x\"\r\n[mcp_servers.w1dget]\r\nurl = \"\(home.endpoint)\" # ours\n[mcp_servers.other]\nurl = \"https://example.org\"\r\n")
             : (".config/goose/config.yaml", "extensions:\r\n  w1dget:\r\n    uri: \"\(home.endpoint)\" # ours\n  other:\n    uri: \"https://example.org\"\r\n")
         try home.put(file, text)
-        await #expect(throws: SetupError.self) { try await home.disconnect(app) }
-        await #expect(throws: SetupError.self) { try await home.connect(app) }
-        #expect(try home.read(file).utf8.elementsEqual(text.utf8))
+        if id == "codex" {
+            try await home.disconnect(app)
+            #expect(try home.read(file).utf8.elementsEqual("model = \"x\"\r\n[mcp_servers.other]\nurl = \"https://example.org\"\r\n".utf8))
+        } else {
+            await #expect(throws: SetupError.self) { try await home.disconnect(app) }
+            await #expect(throws: SetupError.self) { try await home.connect(app) }
+            #expect(try home.read(file).utf8.elementsEqual(text.utf8))
+        }
     }
 
     @Test func aSaveInBetweenWins() throws {
@@ -237,7 +243,7 @@ struct AgentTests {
         try home.put("a.json", "old")
         let url = home.directory.appendingPathComponent("a.json")
         #expect(throws: SetupError.changed) {
-            try SettingsFile.save(Data("ours".utf8), to: url, replacing: Data("old".utf8)) { try? Data("theirs".utf8).write(to: url, options: .atomic) }
+            try SettingsFile.save(Data("ours".utf8), to: url, replacing: Data("old".utf8)) { if $0 == 0 { try? Data("theirs".utf8).write(to: url, options: .atomic) } }
         }
         #expect(try home.read("a.json") == "theirs")
         #expect(try FileManager.default.contentsOfDirectory(atPath: home.directory.path) == ["a.json"])
@@ -271,7 +277,7 @@ struct AgentTests {
         try home.put("a.json", "old")
         let url = home.directory.appendingPathComponent("a.json"), huge = Data(count: 16_777_217)
         #expect(throws: SetupError.changed) {
-            try SettingsFile.save(Data("ours".utf8), to: url, replacing: Data("old".utf8)) { try? huge.write(to: url, options: .atomic) }
+            try SettingsFile.save(Data("ours".utf8), to: url, replacing: Data("old".utf8)) { if $0 == 0 { try? huge.write(to: url, options: .atomic) } }
         }
         #expect(try Data(contentsOf: url) == huge)
     }
@@ -292,5 +298,77 @@ struct AgentTests {
         defer { home.remove() }
         try home.put(".codex/config.toml", "[mcp_servers.w1dget]\nurl = \"\(home.endpoint)\"\nenabled_tools = \(tools)\n")
         #expect(home.state(try #require(AgentApp.all.first { $0.id == "codex" })) == (works ? .connected : .outdated))
+    }
+
+    /// However often the app saves meanwhile, its latest file is the one that stays.
+    @Test(arguments: 1...4) func theLatestSaveWins(_ times: Int) throws {
+        let home = Home()
+        defer { home.remove() }
+        try home.put("a.json", "old")
+        let url = home.directory.appendingPathComponent("a.json")
+        #expect(throws: SetupError.changed) {
+            try SettingsFile.save(Data("ours".utf8), to: url, replacing: Data("old".utf8)) { if $0 < times { try? Data("save \($0)".utf8).write(to: url, options: .atomic) } }
+        }
+        #expect(try home.read("a.json") == "save \(times - 1)")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.directory.path) == ["a.json"])
+    }
+
+    @Test func leavesTextThatOnlyLooksLikeOurs() async throws {
+        let home = Home()
+        defer { home.remove() }
+        try home.put("bin/codex", "#!/bin/sh\nexit 0\n", mode: 0o700)
+        let codex = try #require(AgentApp.all.first { $0.id == "codex" }), goose = try #require(AgentApp.all.first { $0.id == "goose" })
+        let example = "[mcp_servers.w1dget]\nurl = \"\(home.previous)\"\n"
+        for text in ["developer_instructions = \"\"\"\u{200D}\n\(example)# end\"\"\"\n", "notes = '''\n\(example)'''\n[a.\"b.c\"] # x\nlist = [ # ]\n \"]\",\n]\n",
+                     "a = \"\"\"x\\\"\"\"\n\(example)\"\"\"\"\"\nb = 1"] {
+            try home.put(".codex/config.toml", text)
+            #expect(home.state(codex) == .found)
+            try await home.disconnect(codex)
+            #expect(try home.read(".codex/config.toml") == text)
+            try await home.connect(codex)
+            #expect(home.state(codex) == .connected)
+            #expect(try home.read(".codex/config.toml").hasPrefix(text))
+            try await home.disconnect(codex)
+            #expect(try home.read(".codex/config.toml").trimmingCharacters(in: .newlines) == text.trimmingCharacters(in: .newlines))
+        }
+        for text in ["extensions:\n  w1dget:#backup:\n    uri: \"\(home.endpoint)\"\n",
+                     "extensions:\n  other:\n    description: \"text\n  w1dget:\n    uri: \(home.endpoint)\n    end\"\n"] {
+            try home.put(".config/goose/config.yaml", text)
+            try? await home.disconnect(goose)
+            #expect(try home.read(".config/goose/config.yaml") == text)
+        }
+    }
+
+    @Test(arguments: ["?job=a&widget=b", "#x"])
+    func keepsAnAddressWithLimits(_ extra: String) async throws {
+        let home = Home()
+        defer { home.remove() }
+        try home.put("bin/codex", "#!/bin/sh\nexit 0\n", mode: 0o700)
+        for (id, file, text) in [("codex", ".codex/config.toml", "[mcp_servers.w1dget]\nurl = \"\(home.previous)\(extra)\"\n"),
+                                 ("cursor", ".cursor/mcp.json", "{\"mcpServers\":{\"w1dget\":{\"url\":\"\(home.previous)\(extra)\"}}}"),
+                                 ("goose", ".config/goose/config.yaml", "extensions:\n  w1dget:\n    uri: \"\(home.previous)\(extra)\"\n")] {
+            let app = try #require(AgentApp.all.first { $0.id == id })
+            try home.put(file, text)
+            await #expect(throws: SetupError.conflict) { try await home.connect(app) }
+            #expect(try home.read(file) == text)
+        }
+    }
+
+    @Test(arguments: ["\"disabled_tools\" = [\"create_widget\"]", "\"enabled_tools\" = ['get_widget'] # \"create_widget\"", "enabled_tools = [\"xcreate_widget\"]"])
+    func seesQuotedToolLimits(_ line: String) throws {
+        let home = Home()
+        defer { home.remove() }
+        try home.put(".codex/config.toml", "[mcp_servers.w1dget]\nurl = \"\(home.endpoint)\"\n\(line)\n")
+        #expect(home.state(try #require(AgentApp.all.first { $0.id == "codex" })) == .outdated)
+    }
+
+    @Test func refusesToWriteWhatItCouldNotReadBack() async throws {
+        let home = Home()
+        defer { home.remove() }
+        let app = try #require(AgentApp.all.first { $0.id == "claude" })
+        let text = "{\"x\":\"" + String(repeating: "a", count: 16_777_170) + "\"}"
+        try home.put(".claude.json", text)
+        await #expect(throws: SetupError.write) { try await home.connect(app) }
+        #expect(try home.read(".claude.json") == text)
     }
 }
