@@ -12,7 +12,8 @@ struct HomeView: View {
         let found = query.isEmpty ? model.documents : model.documents.filter {
             $0.spec.name.localizedCaseInsensitiveContains(query) || $0.spec.summary.localizedCaseInsensitiveContains(query)
         }
-        return sortByName ? found.sorted { $0.spec.name.localizedCaseInsensitiveCompare($1.spec.name) == .orderedAscending } : found
+        let sorted = sortByName ? found.sorted { $0.spec.name.localizedCaseInsensitiveCompare($1.spec.name) == .orderedAscending } : found
+        return sorted.filter(model.isFavorite) + sorted.filter { !model.isFavorite($0) }
     }
 
     var body: some View {
@@ -69,7 +70,7 @@ struct HomeTile: View {
 
     var body: some View {
         let family = ShownSize.of(document, families: document.spec.supportedFamilies)
-        WidgetTile(shown: shown, spec: document.spec, family: family, status: attention ?? "") { model.selection = document.id } caption: {
+        WidgetTile(shown: shown, spec: document.spec, family: family, status: attention ?? (model.isFavorite(document) ? "favorite" : "")) { model.selection = document.id } caption: {
             if let attention {
                 ViewThatFits(in: .horizontal) {
                     Label("\(document.spec.name): \(attention)", systemImage: "exclamationmark.circle.fill")
@@ -77,6 +78,11 @@ struct HomeTile: View {
                 }
                 .foregroundStyle(Theme.warning)
                 .help(attention.prefix(1).uppercased() + attention.dropFirst())
+            } else if model.isFavorite(document) {
+                HStack(spacing: 5) {
+                    Image(systemName: "star.fill").imageScale(.small).foregroundStyle(Theme.accent)
+                    Text(document.spec.name)
+                }
             } else {
                 Text(document.spec.name)
             }

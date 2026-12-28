@@ -365,7 +365,8 @@ struct AgentTests {
         let url = home.directory.appendingPathComponent("a.json"), open = try FileHandle(forWritingTo: url)
         #expect(throws: SetupError.changed) {
             try SettingsFile.save(Data("ours".utf8), to: url, replacing: Data("old".utf8)) {
-                if $0 == 0 { DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { try? open.write(contentsOf: Data("their".utf8)); try? open.close() } }
+                // Its own thread: the shared queue can be busy with other tests for longer than `save` waits.
+                if $0 == 0 { Thread.detachNewThread { usleep(100_000); try? open.write(contentsOf: Data("their".utf8)); try? open.close() } }
             }
         }
         #expect(try home.read("a.json") == "their")

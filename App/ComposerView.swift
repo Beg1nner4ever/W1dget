@@ -7,6 +7,9 @@ struct ComposerView: View {
     @AppStorage("draft") private var draft = ""
     @FocusState private var focused: Bool
 
+    private static let field = RoundedRectangle(cornerRadius: 11, style: .continuous)
+    private static let example = "tomorrow's weather, and if I need an umbrella"
+
     static let ideas = [
         "The weather in Paris with a chart of the next hours",
         "A countdown to my holiday on 14 February",
@@ -19,16 +22,23 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Text("What should your Mac show you?")
+                .font(Theme.title)
+                .foregroundStyle(Theme.onSpruce)
+                .padding(.trailing, 90)
+                .accessibilityHidden(true)
             TextField("What should your Mac show you?", text: $draft,
-                      prompt: Text("What should your Mac show you?").foregroundStyle(Theme.onSpruceQuiet), axis: .vertical)
+                      prompt: Text("For example: \(Self.example)").foregroundStyle(Theme.onSpruceQuiet), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(Theme.composer)
                 .foregroundStyle(Theme.onSpruce)
                 .tint(Theme.butter)
-                .lineLimit(2...5)
+                .lineLimit(1...5)
                 .focused($focused)
                 .onSubmit(create)
-                .padding(.trailing, 90)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background { Self.field.fill(.black.opacity(0.22)).onTapGesture { focused = true } }
+                .overlay { Self.field.strokeBorder(focused ? Theme.butter : Theme.onSpruce.opacity(0.45), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
             HStack(spacing: 14) {
                 AgentMenu().foregroundStyle(Theme.onSpruce)
                 Menu {

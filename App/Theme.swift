@@ -29,7 +29,7 @@ enum Theme {
     static func composerSwatch(dark: Bool) -> Color { spruce }
 
     static let title = Font.system(size: 22, weight: .bold)
-    static let composer = Font.system(size: 22, weight: .medium)
+    static let composer = Font.system(size: 16)
     static let section = Font.system(size: 16, weight: .semibold)
     static let group = Font.system(size: 14, weight: .semibold)
     static let body = Font.system(size: 13)
