@@ -12,6 +12,8 @@ final class AppModel {
     let store = SpecStore()
     let service: ServiceManager
     let maker: WidgetMaker
+    let connections = Connections()
+    @ObservationIgnored let pictures = Pictures()
     private let approvals = CommandApprovals()
     /// Draws scripts. It has no command runner: commands only ever run in the service.
     private let resolver = DataResolver()
@@ -24,17 +26,33 @@ final class AppModel {
             guard place != oldValue else { return }
             previewVersion = nil
             variantID = nil
+            if case .widget = oldValue { giveBackMemory() }
         }
     }
     var selection: UUID? {
         get { if case .widget(let id) = place { id } else { nil } }
         set { place = newValue.map(Place.widget) ?? .widgets }
     }
+    /// A widget's page takes a lot more memory than the pictures around it, and the system leaves
+    /// freed memory with the app until asked.
+    private func giveBackMemory() {
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            malloc_zone_pressure_relief(nil, 0)
+        }
+    }
     /// The variant shown in the detail view.
     var variantID: UUID?
     /// An earlier version being looked at.
     var previewVersion: WidgetVersion?
-    var showsConnect = false
+    var showsConnect = false { didSet { if !showsConnect { connectReason = .any } } }
+    /// Why the sheet is open: for any app, or because asking in W1dget itself needs one that can do that.
+    enum ConnectReason { case any, making }
+    var connectReason = ConnectReason.any
+    /// The first minute with W1dget. Someone who already has widgets doesn't need it.
+    var showsWelcome = false
+    /// The page Settings opens on.
+    var settingsPage = SettingsPage.general
     var search = ""
     /// Set to put the cursor in the composer.
     var wantsComposer = false
@@ -76,6 +94,10 @@ final class AppModel {
             DirectoryWatcher(store.cacheDirectory, coalesce: 0.2) { [weak self] in self?.dataChanged() },
             DirectoryWatcher(store.root, coalesce: 0.2) { [weak self] in self?.service.refresh() },
         ].compactMap { $0 }
+        connections.endpoint = { [weak self] in self?.endpoint ?? "" }
+        if !UserDefaults.standard.bool(forKey: WelcomeView.key) {
+            if documents.isEmpty { showsWelcome = true } else { UserDefaults.standard.set(true, forKey: WelcomeView.key) }
+        }
         maker.onEnd = { [weak self] in self?.ended($0) ?? nil }
     }
 
@@ -86,13 +108,36 @@ final class AppModel {
         started = true
         service.startIfNeeded()
         checkExtension()
-        Task { await maker.locateAgents() }
+        pictures.keep(only: Set(documents.map(\.id)))
+        lookForApps()
+    }
+
+    /// Notices AI apps that were installed or removed. Runs at launch and each time the window is used again.
+    func lookForApps() {
+        Task { await connections.look(); await maker.locateAgents() }
+    }
+
+    func endWelcome() {
+        UserDefaults.standard.set(true, forKey: WelcomeView.key)
+        connections.forgetOutcomes()
+        // Whatever was left unconnected there was a choice, not something to ask about again.
+        connections.unconnected.forEach(connections.decline)
+        showsWelcome = false
+        place = .widgets
     }
 
     var selected: WidgetDocument? { documents.first { $0.id == selection } }
 
     func reload() {
+        let before = Set(documents.map(\.id))
         documents = store.list()
+        // An agent may have deleted one, whose pictures must not stay behind.
+        let now = Set(documents.map(\.id))
+        if !before.isSubset(of: now) {
+            pictures.keep(only: now)
+            if let history, !now.contains(history.id) { self.history = nil }
+            if let placing, !now.contains(placing.id) { self.placing = nil }
+        }
         if let selection, !documents.contains(where: { $0.id == selection }) { self.selection = nil }
     }
 
@@ -101,7 +146,14 @@ final class AppModel {
     /// Has the user's agent make a widget, or change one. `sent` runs once the request is on its way.
     func ask(_ text: String, changing widget: UUID? = nil, sent: @escaping () -> Void) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        guard let agent = maker.agent else { showsConnect = true; return }
+        guard let agent = maker.agent else {
+            // Somewhere unusual, perhaps. The user asked for it now, so their own shell may be asked too.
+            Task {
+                await maker.locateAgents(askingShell: true)
+                if maker.agent == nil { connectReason = .making; showsConnect = true } else { ask(text, changing: widget, sent: sent) }
+            }
+            return
+        }
         service.refresh()
         guard service.state == .running, settings.mcpEnabled, service.status?.mcp == .listening(port: settings.mcpPort) else {
             errorMessage = service.state == .starting ? "W1dget is still starting. Try again in a few seconds."
@@ -188,12 +240,54 @@ final class AppModel {
         if let done = previews[item.id] { return done }
         var spec = item.spec
         spec.dataSources.removeAll(where: \.isCommand)
-        var context = await resolver.resolve(spec)
-        for (id, value) in item.sample { context.values[id] = value }
-        let output = await resolver.render(item.spec, context: context)
+        var order = PictureOrder(spec: item.spec, context: DataContext(values: item.sample), family: item.size, dark: false, scale: 1, fetches: true)
+        order.onlyOutput = true
+        let output: ScriptEngine.Output
+        if let drawn = await pictures.draw(item.id, order)?.output { output = drawn } else {
+            var context = await resolver.resolve(spec)
+            for (id, value) in item.sample { context.values[id] = value }
+            output = await resolver.render(item.spec, context: context)
+        }
+        let context = output.context
         // Without a connection, try again next time.
         if context.errors.isEmpty { previews[item.id] = output }
         return output
+    }
+
+    // MARK: Pictures
+
+    @ObservationIgnored private var freshPictures = Set<String>()
+
+    private func pixels(_ scale: Double) -> Double { scale * (NSScreen.main?.backingScaleFactor ?? 2) }
+
+    /// A ready-made widget for the overview: last time's picture first, then one with today's data,
+    /// drawn once each time the app runs. Ones that read the Mac show sample values.
+    func picture(of item: GalleryItem, show: (Pictures.Shown) -> Void) async {
+        let dark = SystemLook.shared.isDark, key = "gallery-\(item.id)-\(item.size.rawValue)-\(dark ? "dark" : "light")"
+        if let last = pictures.last(key) { show(.init(image: last)); if freshPictures.contains(key) { return } }
+        let order = PictureOrder(spec: item.spec, context: DataContext(values: item.sample), family: item.size, dark: dark, scale: pixels(1), fetches: true)
+        guard let shown = await pictures.draw(key, order), !Task.isCancelled else { return }
+        show(shown)
+        // Without a connection, try again next time; a running timer has to be drawn each time.
+        if !shown.hasProblem, shown.output == nil { freshPictures.insert(key) }
+    }
+
+    /// One of the user's widgets, from the data the service saved.
+    func picture(of doc: WidgetDocument, version: WidgetVersion? = nil, family: WidgetFamilyKind, scale: Double = 1, show: (Pictures.Shown) -> Void) async {
+        guard documents.contains(where: { $0.id == doc.id }) else { return }
+        var instance = WidgetInstance(document: doc)
+        // An earlier version comes with the options it had then.
+        if let version { instance.document.spec = version.spec }
+        let dark = SystemLook.shared.isDark
+        let key = "\(doc.id)-\(version.map { "v\($0.id)-" } ?? "")\(family.rawValue)-\(dark ? "dark" : "light")"
+        if let last = pictures.last(key) { show(.init(image: last)) }
+        let order = PictureOrder(spec: instance.spec, context: store.context(savedContext(instance), for: instance), family: family, dark: dark, scale: pixels(scale))
+        if let shown = await pictures.draw(key, order) {
+            if !Task.isCancelled { show(shown) }
+        } else if !Task.isCancelled {
+            guard let output = await render(instance) else { return }
+            if !Task.isCancelled { show(.init(hasProblem: !output.context.errors.isEmpty, output: output)) }
+        }
     }
 
     // MARK: Data
@@ -205,12 +299,25 @@ final class AppModel {
         }
     }
 
-    /// The instance as the desktop draws it, from the data the service saved.
-    func render(_ instance: WidgetInstance, spec: WidgetSpec? = nil) async -> ScriptEngine.Output {
+    /// The versions still kept of a widget. Pictures of older ones go.
+    func versions(of id: UUID) -> [WidgetVersion] {
+        let versions = store.versions(of: id)
+        pictures.keep(versions: Set(versions.map(\.id)), of: id)
+        return versions
+    }
+
+    /// The instance as the desktop draws it, from the data the service saved. Nil when it is no longer wanted.
+    func render(_ instance: WidgetInstance, spec: WidgetSpec? = nil) async -> ScriptEngine.Output? {
         var instance = instance
         // An earlier version comes with the options it had then.
         if let spec { instance.document.spec = spec }
-        return await resolver.render(instance.spec, context: store.context(savedContext(instance), for: instance))
+        let context = store.context(savedContext(instance), for: instance)
+        guard instance.spec.hasScript else { return ScriptEngine.Output(spec: instance.spec, context: context) }
+        var order = PictureOrder(spec: instance.spec, context: context, family: .medium, dark: false, scale: 1)
+        order.onlyOutput = true
+        if let output = await pictures.draw(instance.id.uuidString, order)?.output { return output }
+        guard !Task.isCancelled else { return nil }
+        return await resolver.render(instance.spec, context: context)
     }
 
     private func savedContext(_ instance: WidgetInstance) -> DataContext {
@@ -375,7 +482,7 @@ final class AppModel {
         attempt("Couldn't add the widget.") { try store.save(doc, note: note) }
         // A widget that waits for permission has nothing to fetch yet.
         if pendingCommands(doc).isEmpty { fetch(doc.id) }
-        selection = doc.id
+        if !showsWelcome { selection = doc.id }
         return doc
     }
 
@@ -444,8 +551,10 @@ final class AppModel {
     var endpoint: String { "http://127.0.0.1:\(settings.mcpPort)/mcp" }
 
     func updateSettings(_ change: (inout ServiceSettings) -> Void) {
-        change(&settings)
-        store.saveSettings(settings)
+        var new = settings
+        change(&new)
+        // Shown as changed only when the service will see it: one of these shuts apps out.
+        do { try store.saveSettings(new); settings = new } catch { errorMessage = "Couldn't save the setting. \(error.localizedDescription)" }
     }
 
     // MARK: Links

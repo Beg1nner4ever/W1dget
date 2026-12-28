@@ -87,7 +87,7 @@ struct AgentMenu: View {
             .fixedSize()
             .help("The agent that makes the widget. It uses your own account.")
         } else if maker.installed != nil {
-            Button("Choose an agent…") { model.showsConnect = true }.buttonStyle(.plain)
+            Button("Choose who makes it…") { model.connectReason = .making; model.showsConnect = true }.buttonStyle(.plain)
         }
     }
 }

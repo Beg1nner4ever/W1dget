@@ -15,9 +15,14 @@ public enum ScriptEngine {
     /// Longest a script may run per family before it's stopped.
     public static let timeLimit: TimeInterval = 2
 
-    public struct Output: Sendable {
+    public struct Output: Codable, Sendable {
         public var spec: WidgetSpec
         public var context: DataContext
+
+        public init(spec: WidgetSpec, context: DataContext) {
+            self.spec = spec
+            self.context = context
+        }
     }
 
     public static func apply(_ spec: WidgetSpec, context: DataContext, now: Date = Date()) -> Output {
@@ -187,8 +192,10 @@ struct LayoutBuilder {
         "padding", "cornerRadius", "lineLimit", "minScale", "fillWidth", "fillHeight",
         "shape", "d", "viewBox", "fillRule", "stroke", "lineWidth", "gradient", "gradientAngle",
         "width", "height", "opacity", "rotation", "offsetX", "offsetY", "action", "label",
+        "colorDark", "backgroundColorDark", "strokeDark", "gradientDark",
     ]
-    private static let stringProps: Set<String> = ["text", "symbol", "url", "value", "color", "backgroundColor", "d", "viewBox", "stroke", "label"]
+    private static let stringProps: Set<String> = ["text", "symbol", "url", "value", "color", "backgroundColor", "d", "viewBox", "stroke", "label",
+                                                   "colorDark", "backgroundColorDark", "strokeDark"]
 
     mutating func layout(family: WidgetFamilyKind, tree: Any) throws -> Layout {
         nodes = []

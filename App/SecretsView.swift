@@ -15,12 +15,34 @@ struct SecretsSettingsView: View {
     @State private var error: String?
 
     var body: some View {
+        Group {
+            if secrets.isEmpty, error == nil {
+                EmptyPage(title: "No keys yet", text: "Some services ask for a key before they share data, and a widget will tell you when it needs one. Keys stay in your Mac's Keychain and go only to the website you name. AI apps see a key's name, never the key.") {
+                    Button("Add a key…") { editing = SecretDraft() }.buttonStyle(.soft)
+                }
+            } else {
+                list
+            }
+        }
+        .onAppear(perform: reload)
+        .confirmationDialog("Delete the key \(deleting?.name ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { secret in
+            Button("Delete", role: .destructive) { delete(secret) }
+        } message: { secret in
+            let users = model.documents.filter { $0.spec.dataSources.contains { $0.secretNames.contains(secret.name) } }.map(\.spec.name)
+            Text(users.isEmpty ? "None of your widgets uses it." : "\(users.formatted(.list(type: .and))) can't update without it.")
+        }
+        .sheet(item: $editing) { draft in
+            SecretEditor(draft: draft) { info, value in
+                try store.save(info, value: value)
+                reload()
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+    }
+
+    private var list: some View {
         Form {
             Section {
-                if secrets.isEmpty {
-                    Text("No keys yet. You only need one when a widget asks for it.")
-                        .foregroundStyle(.secondary)
-                }
                 ForEach(secrets) { secret in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -45,7 +67,7 @@ struct SecretsSettingsView: View {
                         .buttonStyle(.borderless)
                 }
             } footer: {
-                Text("Some services ask for a key before they share data. Yours stay in your Mac's Keychain and go only to the website you name here. Agents see the name of a key, never the key.")
+                Text("Some services ask for a key before they share data. Yours stay in your Mac's Keychain and go only to the website you name here. AI apps see the name of a key, never the key.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -54,20 +76,6 @@ struct SecretsSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear(perform: reload)
-        .confirmationDialog("Delete the key \(deleting?.name ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { secret in
-            Button("Delete", role: .destructive) { delete(secret) }
-        } message: { secret in
-            let users = model.documents.filter { $0.spec.dataSources.contains { $0.secretNames.contains(secret.name) } }.map(\.spec.name)
-            Text(users.isEmpty ? "None of your widgets uses it." : "\(users.formatted(.list(type: .and))) can't update without it.")
-        }
-        .sheet(item: $editing) { draft in
-            SecretEditor(draft: draft) { info, value in
-                try store.save(info, value: value)
-                reload()
-                WidgetCenter.shared.reloadAllTimelines()
-            }
-        }
     }
 
     private func reload() {

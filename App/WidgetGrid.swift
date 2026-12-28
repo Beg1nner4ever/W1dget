@@ -99,7 +99,7 @@ extension EnvironmentValues {
 
 /// A widget drawn at its real size with its name below, like on the desktop.
 struct WidgetTile<Caption: View>: View {
-    let output: ScriptEngine.Output?
+    let shown: Pictures.Shown?
     let spec: WidgetSpec
     let family: WidgetFamilyKind
     /// What VoiceOver adds to the name, such as that it needs permission.
@@ -117,14 +117,7 @@ struct WidgetTile<Caption: View>: View {
         let full = CGSize(width: real.width * scale, height: real.height * scale)
         Button(action: action) {
             VStack(spacing: 9) {
-                Group {
-                    if let output {
-                        WidgetPicture(spec: output.spec, family: family, context: output.context).allowsHitTesting(false).scaleEffect(scale)
-                    } else {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Theme.text.opacity(0.05))
-                    }
-                }
-                .frame(width: full.width, height: full.height)
+                PictureView(shown: shown, family: family, scale: scale)
                 // A dark widget on the dark page still needs an edge.
                 .overlay { RoundedRectangle(cornerRadius: 22 * scale, style: .continuous).strokeBorder(.primary.opacity(0.09)) }
                 .shadow(color: .black.opacity(hovered ? 0.22 : 0.1), radius: hovered ? 14 : 5, y: hovered ? 6 : 2)
@@ -153,6 +146,13 @@ enum ShownSize {
     static func set(_ family: WidgetFamilyKind, for id: UUID) { UserDefaults.standard.set(family.rawValue, forKey: "size.\(id)") }
 }
 
+struct PictureKey: Hashable {
+    var spec: WidgetSpec
+    var revision: Int
+    var family: WidgetFamilyKind
+    var dark: Bool
+}
+
 struct RenderKey: Hashable {
     var spec: WidgetSpec
     var revision: Int
@@ -160,7 +160,7 @@ struct RenderKey: Hashable {
 }
 
 /// The kit's preview, with links that look like the desktop's: plain, not like Mac buttons.
-struct WidgetPicture: View {
+struct LiveWidget: View {
     let spec: WidgetSpec
     let family: WidgetFamilyKind
     let context: DataContext

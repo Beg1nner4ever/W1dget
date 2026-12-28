@@ -19,6 +19,7 @@ struct HomeView: View {
         GridPage {
                 if model.search.isEmpty {
                     ComposerView()
+                    AppSuggestion()
                     ForEach(model.maker.jobs.filter { !$0.isChange }.reversed()) { JobRow(job: $0) }
                 }
                 if model.documents.isEmpty, !model.search.isEmpty {
@@ -64,11 +65,11 @@ struct HomeTile: View {
     @Environment(AppModel.self) private var model
     @DeveloperMode private var developer
     let document: WidgetDocument
-    @State private var output: ScriptEngine.Output?
+    @State private var shown: Pictures.Shown?
 
     var body: some View {
-        let family = ShownSize.of(document, families: (output?.spec ?? document.spec).supportedFamilies)
-        WidgetTile(output: output, spec: document.spec, family: family, status: attention ?? "") { model.selection = document.id } caption: {
+        let family = ShownSize.of(document, families: document.spec.supportedFamilies)
+        WidgetTile(shown: shown, spec: document.spec, family: family, status: attention ?? "") { model.selection = document.id } caption: {
             if let attention {
                 ViewThatFits(in: .horizontal) {
                     Label("\(document.spec.name): \(attention)", systemImage: "exclamationmark.circle.fill")
@@ -83,8 +84,8 @@ struct HomeTile: View {
         .contextMenu {
             WidgetMenu(document: document)
         }
-        .task(id: RenderKey(spec: document.spec, revision: model.revision)) {
-            output = await model.render(WidgetInstance(document: document))
+        .task(id: PictureKey(spec: document.spec, revision: model.revision, family: family, dark: SystemLook.shared.isDark)) {
+            await model.picture(of: document, family: family) { shown = $0 }
         }
     }
 
@@ -93,7 +94,7 @@ struct HomeTile: View {
         if !model.pendingCommands(document).isEmpty { return "needs permission" }
         // Half-finished widgets have problems the agent is still fixing.
         if model.maker.jobs.contains(where: { $0.widget == document.id && $0.state == .working }) { return nil }
-        guard let context = output?.context, !context.errors.isEmpty, model.fetching[document.id] == nil else { return nil }
+        guard shown?.hasProblem == true, model.fetching[document.id] == nil else { return nil }
         return "has a problem"
     }
 }

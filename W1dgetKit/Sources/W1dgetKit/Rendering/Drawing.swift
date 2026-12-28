@@ -15,12 +15,24 @@ public struct Drawing: Sendable {
         /// Sizes to draw; empty only checks the layout.
         public var families: [WidgetFamilyKind]
         public var dark: Bool
+        /// Draws every size in both looks, smaller, as "<size>-light" and "<size>-dark".
+        public var both = false
 
         public init(spec: WidgetSpec, context: DataContext, families: [WidgetFamilyKind] = [], dark: Bool = false) {
             self.spec = spec
             self.context = context
             self.families = families
             self.dark = dark
+        }
+
+        /// The service of an older version may still be running when an update replaces the helper.
+        public init(from decoder: Decoder) throws {
+            let from = try decoder.container(keyedBy: CodingKeys.self)
+            spec = try from.decode(WidgetSpec.self, forKey: .spec)
+            context = try from.decode(DataContext.self, forKey: .context)
+            families = try from.decode([WidgetFamilyKind].self, forKey: .families)
+            dark = try from.decode(Bool.self, forKey: .dark)
+            both = try from.decodeIfPresent(Bool.self, forKey: .both) ?? false
         }
     }
 
@@ -29,6 +41,8 @@ public struct Drawing: Sendable {
         public var images: [String: Data] = [:]
         /// Content that doesn't fit, in words.
         public var overflows: [String] = []
+        /// What would make the design better, in words.
+        public var advice: [String] = []
     }
 
     public struct Failure: LocalizedError {
@@ -42,10 +56,17 @@ public struct Drawing: Sendable {
         await MainActor.run {
             var out = Result()
             for family in request.families {
-                out.images[family.rawValue] = PNGRenderer.render(
-                    spec: request.spec, family: family, context: request.context, colorScheme: request.dark ? .dark : .light
-                )
+                @MainActor func image(_ scheme: ColorScheme, scale: CGFloat) -> Data? {
+                    PNGRenderer.render(spec: request.spec, family: family, context: request.context, scale: scale, colorScheme: scheme)
+                }
+                if request.both {
+                    out.images[family.rawValue + "-light"] = image(.light, scale: 1.5)
+                    out.images[family.rawValue + "-dark"] = image(.dark, scale: 1.5)
+                } else {
+                    out.images[family.rawValue] = image(request.dark ? .dark : .light, scale: 2)
+                }
             }
+            out.advice = LayoutCheck.advice(in: request.spec, context: request.context)
             out.overflows = LayoutCheck.overflows(in: request.spec, context: request.context)
             return out
         }

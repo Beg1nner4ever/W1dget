@@ -37,7 +37,8 @@ struct DetailView: View {
         }
         }
         .task(id: RenderKey(spec: spec, revision: model.revision, variant: instance.variant)) {
-            output = await model.render(instance, spec: spec)
+            // A slower, older drawing must not replace what is on screen now.
+            if let drawn = await model.render(instance, spec: spec), !Task.isCancelled { output = drawn }
         }
         .onExitCommand { if model.previewVersion != nil { model.previewVersion = nil } else { model.selection = nil } }
         .toolbar {
@@ -101,7 +102,7 @@ struct WidgetCanvas: View {
                     Theme.sidebar
                 }
                 if let output {
-                    WidgetPicture(spec: output.spec, family: family, context: output.context)
+                    LiveWidget(spec: output.spec, family: family, context: output.context)
                         // Buttons work here as on the desktop, but not on an old version.
                         .environment(\.specActionButton, isOldVersion ? nil : buttons)
                         .shadow(color: .black.opacity(0.25), radius: 16, y: 7)
@@ -148,7 +149,7 @@ enum Wallpaper {
         let image = await Task.detached(priority: .utility) { () -> CGImage? in
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
             return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 2000,
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1400,
                 kCGImageSourceCreateThumbnailWithTransform: true,
             ] as CFDictionary)
         }.value
@@ -194,7 +195,7 @@ struct HistorySheet: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.text)
         .font(Theme.body)
-        .task { versions = model.store.versions(of: document.id) }
+        .task { versions = model.versions(of: document.id) }
     }
 }
 
@@ -229,7 +230,7 @@ struct VersionStrip: View {
                 .frame(height: 108)
             }
         }
-        .task(id: document.updatedAt) { versions = model.store.versions(of: document.id) }
+        .task(id: document.spec) { versions = model.versions(of: document.id) }
     }
 }
 
@@ -240,7 +241,7 @@ struct VersionThumb: View {
     let isCurrent: Bool
     let isShown: Bool
     let pick: () -> Void
-    @State private var output: ScriptEngine.Output?
+    @State private var shown: Pictures.Shown?
 
     var body: some View {
         let families = version.spec.supportedFamilies
@@ -248,12 +249,7 @@ struct VersionThumb: View {
         let scale = 80 / family.previewSize.height
         Button(action: pick) {
             VStack(alignment: .leading, spacing: 5) {
-                ZStack {
-                    if let output {
-                        WidgetPicture(spec: output.spec, family: family, context: output.context).scaleEffect(scale).allowsHitTesting(false)
-                    }
-                }
-                .frame(width: family.previewSize.width * scale, height: 80)
+                PictureView(shown: shown, family: family, scale: scale)
                 .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
                 .overlay { if isShown { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2.5).padding(-3) } }
                 Text(isCurrent ? "Current" : version.createdAt.formatted(.relative(presentation: .named)))
@@ -265,7 +261,7 @@ struct VersionThumb: View {
         .help(version.note ?? "Design change")
         .accessibilityLabel("Version from \(version.createdAt.formatted(date: .abbreviated, time: .shortened)). \(version.note ?? "")")
         .accessibilityAddTraits(isShown ? .isSelected : [])
-        .task { output = await model.render(WidgetInstance(document: document), spec: version.spec) }
+        .task(id: SystemLook.shared.isDark) { await model.picture(of: document, version: version, family: family, scale: 1) { shown = $0 } }
     }
 }
 

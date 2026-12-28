@@ -78,7 +78,17 @@ final class ServiceManager {
         pending?.cancel()
         let old = status?.pid
         pending = Task {
-            await Task.detached { _ = ServiceControl.start(restart: restart) }.value
+            let isUnknown = await Task.detached { !ServiceControl.start(restart: restart) && ServiceControl.isUnknown() }.value
+            // It may have been turned off while this waited, and must then stay off.
+            if Task.isCancelled || turnedOff { return }
+            if isUnknown {
+                // macOS says it is registered, yet launchd has never heard of it: what is left when
+                // the app was replaced or moved. Only registering it again helps.
+                log.notice("the service was registered but unknown to launchd; registering it again")
+                try? await agent.unregister()
+                if Task.isCancelled || turnedOff { return }
+                try? agent.register()
+            }
             for _ in 0..<40 {
                 try? await Task.sleep(for: .milliseconds(250))
                 if Task.isCancelled { return }

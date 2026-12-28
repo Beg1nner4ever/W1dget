@@ -31,7 +31,7 @@ private final class Harness {
             return await runs.fails ? .failure(CommandError.failed(1, "no")) : .success(.number(Double(n)))
         })
         // Port 0 is refused, so tests never open a server unless they set one.
-        store.saveSettings(ServiceSettings(mcpEnabled: false))
+        try! store.saveSettings(ServiceSettings(mcpEnabled: false))
         engine = WidgetEngine(store: store, approvals: approvals, resolver: resolver, isPaused: { [weak self] in self?.paused ?? true }) { [weak self] in
             self?.reloads.append($0)
         }
@@ -170,7 +170,7 @@ private final class Harness {
         h.engine.start(); defer { h.engine.stop() }
         #expect(h.store.loadServiceStatus()?.mcp == .off)
         let port = Int.random(in: 50000...60000)
-        h.store.saveSettings(ServiceSettings(mcpEnabled: true, mcpPort: port))
+        try h.store.saveSettings(ServiceSettings(mcpEnabled: true, mcpPort: port))
         await h.until("the server") { h.store.loadServiceStatus()?.mcp == .listening(port: port) }
 
         func post(host: String? = nil, _ body: String) async throws -> (Data, Int) {
@@ -186,7 +186,7 @@ private final class Harness {
         await h.until("the client") { h.store.loadServiceStatus()?.clients["tester"] != nil }
         #expect(h.store.loadServiceStatus()?.isRunning == true)
 
-        h.store.saveSettings(ServiceSettings(mcpEnabled: false, mcpPort: port))
+        try h.store.saveSettings(ServiceSettings(mcpEnabled: false, mcpPort: port))
         await h.until("off") { h.store.loadServiceStatus()?.mcp == .off }
     }
 
@@ -253,6 +253,42 @@ private final class Harness {
         // Text edges may round differently by one step; wrong system colors are off by far more.
         #expect(ours.count == theirs.count && worst <= 1, "off by up to \(worst) of 255")
         #expect(helper.overflows == local.overflows)
+    }
+
+    @Test func helperAnswersEveryPictureOrder() async throws {
+        let cli = try #require(Self.cli)
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("w1dget-ran-\(UUID().uuidString)")
+        var withCommand = request.spec
+        withCommand.dataSources = [DataSource(id: "c", command: "touch '\(marker.path)'")]
+        var ticking = request.spec
+        ticking.layouts = [Layout(family: .small, root: "t", nodes: [Node(id: "t", kind: .date, text: "2030-01-01T00:00:00Z", dateStyle: .relative)])]
+        var orders = [request.spec, withCommand, ticking].map {
+            PictureOrder(spec: $0, context: .empty, family: .small, dark: true, scale: 1, fetches: true)
+        }
+        orders.append(orders[0])
+        orders[3].onlyOutput = true
+        var answers: [Int: WidgetPicture] = [:]
+        for await picture in WidgetPicture.order(orders, from: cli) { answers[picture.index] = picture }
+        #expect(answers.keys.sorted() == [0, 1, 2, 3])
+        #expect(answers[0]?.png != nil && answers[0]?.output == nil)
+        #expect(answers[1]?.png != nil)
+        #expect(!FileManager.default.fileExists(atPath: marker.path), "drawing a picture ran a command")
+        #expect(answers[2]?.output != nil, "a running timer needs the live view")
+        #expect(answers[3]?.png == nil && answers[3]?.output != nil)
+    }
+
+    @Test func readsRequestsOfTheVersionBefore() throws {
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        #expect(old.removeValue(forKey: "both") != nil)
+        let read = try JSONDecoder().decode(Drawing.Request.self, from: JSONSerialization.data(withJSONObject: old))
+        #expect(!read.both && read.families == request.families)
+    }
+
+    @Test func brokenHelperGivesNoPictures() async {
+        let order = PictureOrder(spec: request.spec, context: .empty, family: .small, dark: false, scale: 1)
+        for helper in ["/usr/bin/false", "/nowhere/w1dget-mcp"] {
+            for await _ in WidgetPicture.order([order], from: URL(fileURLWithPath: helper)) { Issue.record("\(helper) drew something") }
+        }
     }
 
     /// The decoded picture: two PNG files of the same picture needn't have the same bytes.

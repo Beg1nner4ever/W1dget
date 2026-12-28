@@ -57,6 +57,11 @@ struct W1dgetCommands: Commands {
             Divider()
             Button("Connect an App…") { model.showsConnect = true }
         }
+        CommandGroup(replacing: .help) {
+            Button("Welcome to W1dget") { model.showsWelcome = true }
+            Link("W1dget Website", destination: URL(string: "https://beg1nner.com/apps/w1dget")!)
+            Link("Report a Problem", destination: URL(string: "https://github.com/Beg1nner4ever/W1dget/issues")!)
+        }
         CommandGroup(before: .sidebar) {
             Button("My Widgets") { model.place = .widgets }.keyboardShortcut("1")
             Button("Gallery") { model.place = .gallery }.keyboardShortcut("2")
@@ -93,6 +98,21 @@ struct RootView: View {
     @State private var newName = ""
 
     var body: some View {
+        if model.showsWelcome {
+            WelcomeView { model.endWelcome() }
+                .background(Theme.canvas)
+                .foregroundStyle(Theme.text)
+                .font(Theme.body)
+                .tint(Theme.accent)
+                .onChange(of: phase) { if phase == .active { model.service.refresh() } }
+                .modifier(Dialogs(newName: $newName))
+        } else {
+            main
+        }
+    }
+
+    @ViewBuilder
+    private var main: some View {
         @Bindable var model = model
         NavigationSplitView(columnVisibility: $columns) {
             Sidebar().navigationSplitViewColumnWidth(min: 190, ideal: 216, max: 280)
@@ -108,6 +128,9 @@ struct RootView: View {
                     if let doc = model.selected { DetailView(document: doc).id(doc.id).navigationTitle(doc.spec.name) }
                 }
             }
+            // Without this, a banner's wrapping text sets a minimum height, measured at its narrowest.
+            // The window then lays everything out taller than itself, and the sidebar slides out of view.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .background(Theme.canvas)
         }
         .foregroundStyle(Theme.text)
@@ -128,6 +151,7 @@ struct RootView: View {
             guard phase == .active else { return }
             model.service.refresh()
             model.checkExtension()
+            model.lookForApps()
         }
         .modifier(Dialogs(newName: $newName))
     }
