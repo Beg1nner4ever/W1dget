@@ -226,6 +226,30 @@ private final class Harness {
     }
 }
 
+@Test func knowsAServiceWhoseAppWasReplaced() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("w1dget-moved-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder.appendingPathComponent("a"), withIntermediateDirectories: true)
+    let tool = folder.appendingPathComponent("a/Sleeper"), process = Process()
+    // Copies of the system's own tools may not run, so use one of ours.
+    let cli = Bundle(for: BundleMarker.self).bundleURL.deletingLastPathComponent().appendingPathComponent("w1dget")
+    try FileManager.default.copyItem(at: cli, to: tool)
+    process.executableURL = tool
+    process.arguments = ["mcp", "--local", "--store", folder.path]
+    process.standardInput = Pipe()
+    try process.run()
+    defer { process.terminate() }
+    usleep(200_000)
+    let status = ServiceStatus(pid: process.processIdentifier, version: "1")
+    #expect(status.isRunning && !status.isLeftBehind)
+    try FileManager.default.moveItem(at: folder.appendingPathComponent("a"), to: folder.appendingPathComponent("b"))
+    #expect(!status.isRunning && status.isLeftBehind)
+    process.terminate()
+    process.waitUntilExit()
+    #expect(!status.isRunning && !status.isLeftBehind)
+}
+private final class BundleMarker {}
+
 @Suite struct DrawingTests {
     /// The CLI next to the test bundle, which the app ships as its helper.
     private static let cli: URL? = {

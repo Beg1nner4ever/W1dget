@@ -45,6 +45,8 @@ App, service and extension talk only through files in the App Group folder.
   second launch. Use `start()`.
 - `.clipped()` hides overflow but still lets it take clicks. Add `.allowsHitTesting(false)` to
   decorative `scaledToFill` images. Screenshots and accessibility presses do not reveal this.
+- An update moves the old app aside while its service still runs. `proc_pidpath` then gives the new
+  place, so the service looks dead and `kickstart` without `-k` does nothing: see `isLeftBehind`.
 - An empty `NSToolbar` swallows clicks in the title bar. Use real toolbar items.
 - The app's overviews show pictures from the helper (`w1dget-mcp pictures`). Drawing a widget or
   running its script in the app costs tens of MB it never gives back; only the detail view does.
