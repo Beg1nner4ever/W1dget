@@ -27,8 +27,11 @@ it off in W1dget's settings or in System Settings > Login Items.
 - **In the app.** With [Claude Code](https://claude.com/claude-code) or
   [Codex](https://openai.com/codex) installed and signed in, type a request and press Create. It
   runs on your own account, with W1dget's tools only, and works on that one widget.
-- **From the app you already talk to.** Choose File > Connect an App and press Connect next to
-  Claude Code, Codex, Claude, Cursor or VS Code. Then ask there: "make me a widget with...".
+- **From the app you already talk to.** W1dget finds the AI apps on your Mac and connects them with
+  one click, under Settings > AI apps. Then ask there: "make me a widget with...". It knows Claude,
+  Claude Code, Codex, Cursor, VS Code, Gemini CLI, Grok Build, OpenCode, GitHub Copilot CLI,
+  Windsurf, Zed, Antigravity, Kiro, LM Studio and Goose. Any other app that speaks MCP can use the
+  address W1dget gives you.
 - **From the gallery.** No agent needed. Most have options, such as your city.
 
 To put a widget on the desktop, right-click the desktop, choose Edit Widgets, find W1dget and drag
@@ -40,7 +43,7 @@ the latest 60 versions of each widget, so you can go back.
 ## Developer mode
 
 W1dget keeps code out of sight. Turn on Settings > General > Developer mode to see and edit each
-widget's JSON, its data sources and errors, and the commands behind the Connect buttons. By hand:
+widget's JSON, its data sources and errors. To connect an app by hand:
 
 ```sh
 claude mcp add --scope user --transport http w1dget http://127.0.0.1:47631/mcp
@@ -68,6 +71,8 @@ The files in [Gallery](Gallery) are complete examples.
   it names and whether it wants to run commands or use your keys.
 - A widget's scripts can't use W1dget's own tools or read what other widgets have stored.
 - Stopping a request takes back what it had saved, unless you changed the widget meanwhile.
+- Connecting an app changes only W1dget's own entry in that app's settings file and keeps the rest,
+  comments included. A file W1dget can't read safely is left alone. Disconnecting removes the entry.
 - API keys are stored in the macOS Keychain. Agents see their names, never their values, and the
   widget process never receives them.
 
@@ -78,8 +83,9 @@ can contact any website. Allow and add only what you trust.
 
 The app and the service are one program. launchd runs the service at login and restarts it if it
 stops. The service answers agents, fetches data and runs allowed commands. The widget extension
-is sandboxed and reads the results from a shared folder. Pictures for `preview_widget` are drawn
-in a short-lived helper, so a bad layout can't take the service down.
+is sandboxed and reads the results from a shared folder. Pictures, for agents and for the app's own
+overviews, are drawn in a short-lived helper: a bad layout can't take the service down, and the
+memory it takes is given back. Idle, the service uses about 4 MB. Closing the window quits the app.
 
 ## Build it yourself
 

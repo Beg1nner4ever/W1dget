@@ -34,13 +34,13 @@ struct GalleryView: View {
 struct GalleryTile: View {
     @Environment(AppModel.self) private var model
     let item: GalleryItem
-    @State private var output: ScriptEngine.Output?
+    @State private var shown: Pictures.Shown?
     @State private var isOpen = false
 
     var body: some View {
-        WidgetTile(output: output, spec: item.spec, family: item.size) { isOpen = true } caption: { Text(item.spec.name) }
-            .task { output = await model.preview(item) }
-            .sheet(isPresented: $isOpen) { GallerySheet(item: item, output: output).environment(model) }
+        WidgetTile(shown: shown, spec: item.spec, family: item.size) { isOpen = true } caption: { Text(item.spec.name) }
+            .task(id: SystemLook.shared.isDark) { await model.picture(of: item) { shown = $0 } }
+            .sheet(isPresented: $isOpen) { GallerySheet(item: item).environment(model) }
     }
 }
 
@@ -49,7 +49,7 @@ struct GallerySheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let item: GalleryItem
-    let output: ScriptEngine.Output?
+    @State private var output: ScriptEngine.Output?
     @State private var family: WidgetFamilyKind?
 
     var body: some View {
@@ -59,7 +59,7 @@ struct GallerySheet: View {
             ZStack {
                 Theme.sidebar
                 if let output {
-                    WidgetPicture(spec: output.spec, family: size, context: output.context)
+                    LiveWidget(spec: output.spec, family: size, context: output.context)
                         .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
                         .allowsHitTesting(false)
                 }
@@ -95,6 +95,7 @@ struct GallerySheet: View {
             .padding(24)
         }
         .frame(width: 560)
+        .task { output = await model.preview(item) }
         .background(Theme.canvas)
         .font(Theme.body)
         .foregroundStyle(Theme.text)

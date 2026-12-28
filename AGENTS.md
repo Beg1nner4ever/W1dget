@@ -46,6 +46,15 @@ App, service and extension talk only through files in the App Group folder.
 - `.clipped()` hides overflow but still lets it take clicks. Add `.allowsHitTesting(false)` to
   decorative `scaledToFill` images. Screenshots and accessibility presses do not reveal this.
 - An empty `NSToolbar` swallows clicks in the title bar. Use real toolbar items.
+- The app's overviews show pictures from the helper (`w1dget-mcp pictures`). Drawing a widget or
+  running its script in the app costs tens of MB it never gives back; only the detail view does.
+- Text with a fixed size on a page can give the window a minimum height and push the sidebar out of
+  view. `RootView` sets the detail's minimum to 0; keep that.
+- Off-screen captures (`cacheDisplay`) leave the sidebar blank: they can't draw its glass.
+- `W1dgetKit` is a framework in `project.yml` and a package for `swift test`. New engine files are
+  picked up by both.
+- Builds go to `*.noindex` folders, or Spotlight and macOS find a second W1dget. Unregister any copy
+  you run elsewhere with `lsregister -u`.
 - `W1DGET_PARAM_*` is the variable name for parameters; `WF_PARAM_*` stays for imported widgets.
 
 ## Releasing
@@ -55,7 +64,7 @@ App, service and extension talk only through files in the App Group folder.
    way to notarize; the script's header explains both.
 3. Install the disk image and run `./scripts/check-launch.sh`. Updates only ask on the second
    launch, so one good launch proves little.
-4. `gh release create v<version> build/release/W1dget.dmg build/release/appcast.xml`. Keep both
+4. `gh release create v<version> build/release.noindex/out/W1dget.dmg build/release.noindex/out/appcast.xml`. Keep both
    file names: the website and installed apps use the `releases/latest/download/` links.
 
 ## Design
@@ -82,6 +91,16 @@ connectors. After changing them, ask the agent to list every tool it has. `ToolS
 keeps each run to its one widget; the server enforces it. What a run saved is in its
 `JobRecord`, written by the service under a lock; stopping, undoing and the job row rely on that and
 never on what the agent prints.
+
+## Connecting apps
+
+`AgentApp.all` lists the apps W1dget finds and connects. It edits each app's settings file in place:
+never re-encode the file, never run the app or a login shell to find it, and refuse what it can't
+parse. A new app needs its documented user-wide file and the tests in `AgentTests`.
+
+Only Claude Code and Codex make widgets inside the app. Gemini, Grok, OpenCode and Copilot were tried
+with a mock model and could still reach other servers or the user's own instructions. Don't add a
+maker without that proof.
 
 ## License
 

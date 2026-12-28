@@ -98,7 +98,7 @@ public final class WidgetMCPServer: Sendable {
             return ["tools": Self.tools]
         case "tools/call":
             guard let name = params["name"] as? String else { throw RPCError(code: -32602, message: "Missing tool name") }
-            guard Self.tools.contains(where: { $0["name"] as? String == name }) else {
+            guard Self.toolNames.contains(name) else {
                 throw RPCError(code: -32602, message: "Unknown tool: \(name)")
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
@@ -154,6 +154,9 @@ public final class WidgetMCPServer: Sendable {
         "description": "Size to render. Default: all sizes the spec defines.",
     ]
 
+    // Keep only names for dispatch. Building tool schemas is for discovery.
+    private static let toolNames = Set(tools.compactMap { $0["name"] as? String })
+
     static var tools: [[String: Any]] {
         func tool(_ name: String, _ title: String, _ description: String, _ properties: [String: Any] = [:], required: [String] = [],
                   readOnly: Bool = false, destructive: Bool = false) -> [String: Any] {
@@ -166,9 +169,12 @@ public final class WidgetMCPServer: Sendable {
             ]
         }
         let spec = SpecSchema.json
+        let compact = SpecSchema.compact(spec)
         return [
             tool("get_design_guide", "Get design guide",
-                 "How to write a WidgetSpec: layout model, node kinds, data bindings and filters, design rules, and the workflow. Read it before creating your first widget.",
+                 "Call once without arguments for the core. If needed, choose one follow-up skill or finished Gallery spec.",
+                 ["topic": ["type": "string", "enum": DesignGuide.Topic.allCases.map(\.rawValue), "description": "Default core. examples lists Gallery ids."],
+                  "example": ["type": "string", "description": "Return one Gallery spec by id, e.g. rain. Overrides topic."]],
                  readOnly: true),
             tool("list_widgets", "List widgets", "Lists the widgets saved in W1dget.", readOnly: true),
             tool("get_widget", "Get widget", "Returns a widget's full spec and request history.",
@@ -178,12 +184,12 @@ public final class WidgetMCPServer: Sendable {
                  ["spec": spec, "request": requestProperty], required: ["spec"]),
             tool("update_widget", "Update widget",
                  "Replaces a widget's spec with a full updated spec, then validates its data like create_widget does. Desktop widgets showing it update automatically.",
-                 ["id": idProperty, "spec": spec, "request": requestProperty], required: ["id", "spec"]),
+                 ["id": idProperty, "spec": compact, "request": requestProperty], required: ["id", "spec"]),
             tool("preview_widget", "Preview widget",
-                 "Renders a widget to PNG with live data, exactly as it appears on the desktop. Pass `id` for a saved widget, or `spec` to try an unsaved one. Use `appearance` dark to check the widget in dark mode.",
-                 ["id": idProperty, "spec": spec, "family": familyProperty,
+                 "Renders a widget to PNG with live data, exactly as it appears on the desktop. Pass `id` for a saved widget, or `spec` to try an unsaved one. Use appearance 'both' for all sizes in light and dark in one call.",
+                 ["id": idProperty, "spec": compact, "family": familyProperty,
                   "variant": ["type": "string", "description": "With `id`: render this variant (id or name) instead of the widget's default parameters."],
-                  "appearance": ["type": "string", "enum": ["light", "dark"], "description": "Light (default) or dark mode."]],
+                  "appearance": ["type": "string", "enum": ["light", "dark", "both"], "description": "Light (default), dark or both at reduced scale."]],
                  readOnly: true),
             tool("sample_data_source", "Sample data source",
                  "Fetches a JSON API the way a widget data source would and returns a truncated sample of the response, so you can write correct binding paths.",
@@ -215,7 +221,11 @@ public final class WidgetMCPServer: Sendable {
         try check(name, args, scope)
         switch name {
         case "get_design_guide":
-            return .text(DesignGuide.text)
+            let raw = Self.nonEmpty(args["topic"]) ?? "core"
+            guard let topic = DesignGuide.Topic(rawValue: raw) else {
+                throw ToolError("Choose a topic: " + DesignGuide.Topic.allCases.map(\.rawValue).joined(separator: ", "))
+            }
+            return .text(try DesignGuide.read(topic, example: Self.nonEmpty(args["example"])))
 
         case "list_widgets":
             let mine = scope.map(widget(of:))
@@ -279,7 +289,8 @@ public final class WidgetMCPServer: Sendable {
                 families = [f]
             }
             guard !families.isEmpty else { throw ToolError("The spec has no layouts to render.") }
-            let dark = (args["appearance"] as? String) == "dark"
+            let appearance = args["appearance"] as? String ?? "light"
+            guard ["light", "dark", "both"].contains(appearance) else { throw ToolError("Use light, dark or both for appearance.") }
             // An unsaved widget's scripts get a store of their own, gone after the preview.
             let scratch = SpecStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("w1dget-preview-\(UUID().uuidString)"))
             defer { try? FileManager.default.removeItem(at: scratch.root) }
@@ -292,14 +303,30 @@ public final class WidgetMCPServer: Sendable {
             }
             let rendered = await resolver.render(spec, context: resolved)
             let ctx = rendered.context
-            let drawn = try await drawing.draw(.init(spec: rendered.spec, context: ctx, families: families, dark: dark))
+            var request = Drawing.Request(spec: rendered.spec, context: ctx, families: families, dark: appearance == "dark")
+            request.both = appearance == "both" && spec.appearance == .auto
+            let drawn = try await drawing.draw(request)
             var content: [[String: Any]] = []
             for family in families {
-                guard let png = drawn.images[family.rawValue] else { throw ToolError("Rendering the \(family.rawValue) size failed.") }
-                content.append(["type": "text", "text": "\(family.displayName) (\(family.rawValue)):"])
-                content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"])
+                func appendImage(_ png: Data, _ mode: String) {
+                    content.append(["type": "text", "text": "\(family.displayName) (\(family.rawValue)), \(mode):"])
+                    content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"])
+                }
+                let key = family.rawValue
+                if request.both, let light = drawn.images[key + "-light"], let dark = drawn.images[key + "-dark"] {
+                    if light == dark {
+                        appendImage(light, "light and dark (identical)")
+                    } else {
+                        appendImage(light, "light")
+                        appendImage(dark, "dark")
+                    }
+                } else if !request.both, let png = drawn.images[key] {
+                    appendImage(png, spec.appearance == .auto ? appearance : "locked \(spec.appearance.rawValue)")
+                } else {
+                    throw ToolError("Rendering the \(key) size failed.")
+                }
             }
-            content.append(["type": "text", "text": Self.dataReport(spec: rendered.spec, context: ctx, layoutProblems: drawn.overflows)])
+            content.append(["type": "text", "text": Self.dataReport(spec: rendered.spec, context: ctx, layoutProblems: drawn.overflows, advice: drawn.advice)])
             if let note = await statusNote() { content.append(["type": "text", "text": "⚠️ \(note)"]) }
             return ToolResult(content: content)
 
@@ -441,16 +468,16 @@ public final class WidgetMCPServer: Sendable {
         let sizes = doc.spec.supportedFamilies.map(\.rawValue).joined(separator: ", ")
         let note = await statusNote().map { "\n\n⚠️ \($0)" } ?? ""
         // The widget is saved by now, so a drawing problem is something to report, not an error.
-        let overflows: [String]
-        do { overflows = try await drawing.draw(.init(spec: rendered.spec, context: ctx)).overflows } catch { overflows = [error.localizedDescription] }
+        var checks = Drawing.Result()
+        do { checks = try await drawing.draw(.init(spec: rendered.spec, context: ctx)) } catch { checks.overflows = [error.localizedDescription] }
         return .text("""
         \(isNew ? "Created" : "Updated") widget "\(doc.spec.name)" (id: \(doc.id.uuidString)). Sizes: \(sizes).
 
-        \(Self.dataReport(spec: rendered.spec, context: ctx, id: doc.id, layoutProblems: overflows))\(note)
+        \(Self.dataReport(spec: rendered.spec, context: ctx, id: doc.id, layoutProblems: checks.overflows, advice: checks.advice))\(note)
         """)
     }
 
-    static func dataReport(spec: WidgetSpec, context: DataContext, id: UUID? = nil, layoutProblems: [String] = []) -> String {
+    static func dataReport(spec: WidgetSpec, context: DataContext, id: UUID? = nil, layoutProblems: [String] = [], advice: [String] = []) -> String {
         let diag = SpecDiagnostics(spec: spec, context: context)
         let next = id.map { "then call update_widget with id \($0.uuidString)" } ?? "then try again"
         let layout = layoutProblems.isEmpty ? "" : """
@@ -460,10 +487,11 @@ public final class WidgetMCPServer: Sendable {
         \(layoutProblems.map { "- \($0)" }.joined(separator: "\n"))
         Adjust the sizes so everything fits, \(next).
         """
+        let tips = advice.isEmpty ? "" : "\n\nDesign advice (optional):\n" + advice.map { "- \($0)" }.joined(separator: "\n")
         if diag.isClean {
             return (spec.dataSources.isEmpty
                 ? "✓ Structure is valid (no data sources)."
-                : "✓ All \(spec.dataSources.count) data source(s) loaded and every binding resolves.") + layout
+                : "✓ All \(spec.dataSources.count) data source(s) loaded and every binding resolves.") + layout + tips
         }
         let samples = context.values.filter { $0.key != ScriptEngine.errorKey }.sorted { $0.key < $1.key }.map { id, value in
             "<response source=\"\(id)\">\n\(value.sample())\n</response>"
@@ -479,7 +507,7 @@ public final class WidgetMCPServer: Sendable {
         response shapes; in a script, data arrives as `data.<sourceId>`. If a source failed because a \
         secret is missing or not allowed for that host, tell the user what to add in W1dget → \
         Settings → Keys instead of changing the spec. If it failed otherwise, switch to a different \
-        API that serves the same data. Send the full corrected spec, \(next).\(layout)
+        API that serves the same data. Send the full corrected spec, \(next).\(layout)\(tips)
         """
     }
 

@@ -18,21 +18,7 @@ struct PlaceSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             Text("Put “\(name)” on your desktop").font(Theme.title).lineLimit(2)
-            HStack(alignment: .top, spacing: 18) {
-                step(1, "Right-click your desktop and choose Edit Widgets.") {
-                    menu(["New Folder", "Change Wallpaper…", "Edit Widgets…"], highlighted: 2)
-                }
-                step(2, "Find \(kind) in the list and drag the \(size.displayName.lowercased()) size onto the desktop.") {
-                    HStack(spacing: 8) {
-                        Pocket(width: 30).padding(8).background(Theme.spruce, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        Image(systemName: "arrow.right").foregroundStyle(Theme.secondary)
-                        RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 4])).frame(width: size == .small ? 46 : 74, height: size == .small ? 46 : size == .medium ? 35 : size == .large ? 78 : 40)
-                    }
-                }
-                step(3, "If it shows another widget, right-click it, choose Edit “\(kind)” and pick “\(name)”.") {
-                    menu(["Edit “\(kind)”", "Remove Widget"], highlighted: 0)
-                }
-            }
+            PlaceSteps(name: name, kind: kind, size: size)
             HStack {
                 Text("You can close W1dget. Your widgets keep updating.").foregroundStyle(Theme.secondary)
                 Spacer()
@@ -44,6 +30,33 @@ struct PlaceSheet: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.text)
         .font(Theme.body)
+    }
+}
+
+/// The three things to do on the desktop, drawn.
+struct PlaceSteps: View {
+    /// Nil when no widget in particular is meant.
+    let name: String?
+    /// "W1dget" or "W1dget Live", as macOS lists them.
+    let kind: String
+    let size: WidgetFamilyKind
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 18) {
+            step(1, "Right-click your desktop and choose Edit Widgets.") {
+                menu(["New Folder", "Change Wallpaper…", "Edit Widgets…"], highlighted: 2)
+            }
+            step(2, "Find \(kind) in the list and drag the \(size.displayName.lowercased()) size onto the desktop.") {
+                HStack(spacing: 8) {
+                    Pocket(width: 30).padding(8).background(Theme.spruce, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Image(systemName: "arrow.right").foregroundStyle(Theme.secondary)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 4])).frame(width: size == .small ? 46 : 74, height: size == .small ? 46 : size == .medium ? 35 : size == .large ? 78 : 40)
+                }
+            }
+            step(3, "If it shows another widget, right-click it, choose Edit “\(kind)” and pick \(name.map { "“\($0)”" } ?? "the one you want").") {
+                menu(["Edit “\(kind)”", "Remove Widget"], highlighted: 0)
+            }
+        }
     }
 
     private func step<Picture: View>(_ number: Int, _ text: String, @ViewBuilder picture: () -> Picture) -> some View {

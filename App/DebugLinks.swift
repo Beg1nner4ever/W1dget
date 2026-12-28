@@ -17,7 +17,10 @@ extension AppModel {
         case "look": UserDefaults.standard.set(value("to"), forKey: AppLook.key); AppLook.current.apply()
         case "developer": UserDefaults.standard.set(value("on") == "1", forKey: DeveloperMode.key)
         case "agent": if let agent = LocalAgent(rawValue: value("name")) { maker.preferred = agent }
-        case "connect": showsConnect = true
+        case "connect": connectReason = value("why") == "making" ? .making : .any; showsConnect = true
+        case "access": updateSettings { $0.mcpEnabled = value("on") != "0" }
+        case "welcome": showsWelcome = value("on") != "0"
+        case "settingsPage": settingsPage = SettingsPage(rawValue: value("name")) ?? .general
         case "place": placing = selected
         case "dismiss": showsConnect = false; placing = nil; history = nil; imports = []
         case "history": history = selected
@@ -33,6 +36,15 @@ extension AppModel {
             LocalAgent.allCases.forEach { UserDefaults.standard.set(true, forKey: AppModel.agreement($0)) }
             ask(value("text"), changing: selection) {}
         case "size": NSApp.windows.first { $0.title != "" }?.setContentSize(NSSize(width: Double(value("w")) ?? 1120, height: Double(value("h")) ?? 740))
+        case "fullscreen": NSApp.windows.first { $0.title != "" }?.toggleFullScreen(nil)
+        case "frames":
+            // Where every split view and hosting view really is, to find content larger than its window.
+            func dump(_ view: NSView, _ depth: Int) {
+                if depth < 9 { print(String(repeating: " ", count: depth) + "\(type(of: view)) \(view.frame)".prefix(170)) }
+                if depth < 9 { view.subviews.forEach { dump($0, depth + 1) } }
+            }
+            for window in NSApp.windows where window.isVisible && window.frame.width > 200 { print(window.frame); window.contentView.map { dump($0.superview ?? $0, 0) } }
+            fflush(stdout)
         case "click", "scroll":
             // Allowing a command is up to the user, so never click while one is waiting on screen.
             if url.lastPathComponent == "click", let selected, !pendingCommands(selected).isEmpty { return print("a command is waiting: not clicking") }

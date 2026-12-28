@@ -96,9 +96,14 @@ final class WidgetMaker {
 
     func job(for widget: UUID) -> Job? { jobs.last { $0.isChange && $0.widget == widget } }
 
-    func locateAgents() async {
+    /// `askingShell` also runs the user's shell for its PATH: only when they asked for something, never at launch.
+    func locateAgents(askingShell: Bool = false) async {
+        // One the shell once told about stays, as long as it is there.
+        let known = installed ?? [:]
         installed = await Task.detached {
-            Dictionary(uniqueKeysWithValues: LocalAgent.allCases.compactMap { agent in agent.locate().map { (agent, $0) } })
+            Dictionary(uniqueKeysWithValues: LocalAgent.allCases.compactMap { agent in
+                (agent.locate() ?? known[agent].flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil } ?? (askingShell ? agent.locate(path: CommandRunner.userPath) : nil)).map { (agent, $0) }
+            })
         }.value
     }
 

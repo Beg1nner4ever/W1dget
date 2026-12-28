@@ -37,13 +37,9 @@ public enum LocalAgent: String, Codable, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    /// Where the agent is installed. Apps opened from Finder don't get the shell's PATH, so look
-    /// in the usual places too.
-    public func locate(path: String? = CommandRunner.userPath, home: String = NSHomeDirectory()) -> URL? {
-        let folders = (path ?? "").split(separator: ":").map(String.init)
-            + ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.bun/bin", "\(home)/.npm-global/bin"]
-        return folders.lazy.map { URL(fileURLWithPath: $0).appendingPathComponent(executable) }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    /// Where the agent is installed, found the same way as in the list of apps.
+    public func locate(path: String? = ProcessInfo.processInfo.environment["PATH"], home: String = NSHomeDirectory()) -> URL? {
+        AgentApp.all.first { $0.id == id }?.tool(home: URL(fileURLWithPath: home, isDirectory: true), path: path)
     }
 
     public static func prompt(request: String, changing id: UUID?) -> String {

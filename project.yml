@@ -15,18 +15,36 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "5"
     ENABLE_HARDENED_RUNTIME: YES
+  configs:
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEAD_CODE_STRIPPING: YES
 
 packages:
-  W1dgetKit:
-    path: W1dgetKit
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.11.1
 
 targets:
+  # The engine, once in the bundle instead of inside each of the three programs that use it. The
+  # same sources are a Swift package for `swift test`.
+  W1dgetKit:
+    type: framework
+    platform: macOS
+    sources: [W1dgetKit/Sources/W1dgetKit]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).kit
+        GENERATE_INFOPLIST_FILE: YES
+        DEFINES_MODULE: YES
+        SKIP_INSTALL: YES
+        INSTALL_PATH: "@rpath"
+        APPLICATION_EXTENSION_API_ONLY: YES
+
   W1dget:
     type: application
     platform: macOS
@@ -43,8 +61,8 @@ targets:
             destination: wrapper
             subpath: Contents/Library/LaunchAgents
     dependencies:
-      - package: W1dgetKit
-        product: W1dgetKit
+      - target: W1dgetKit
+        embed: true
       - package: Sparkle
         product: Sparkle
       - target: W1dgetWidget
@@ -55,6 +73,16 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
+    postBuildScripts:
+      # Sparkle's XPC services are for sandboxed apps only; its documentation says to remove them.
+      - name: Trim Sparkle
+        basedOnDependencyAnalysis: false
+        script: |
+          sparkle="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/Sparkle.framework"
+          [ -d "$sparkle/Versions/B/XPCServices" ] || exit 0
+          rm -rf "$sparkle/XPCServices" "$sparkle/Versions/B/XPCServices"
+          [ -z "$EXPANDED_CODE_SIGN_IDENTITY" ] || codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" \
+            --options runtime --preserve-metadata=identifier,entitlements --timestamp=none "$sparkle"
     info:
       path: App/Info.plist
       properties:
@@ -105,8 +133,8 @@ targets:
     platform: macOS
     sources: [WidgetExtension]
     dependencies:
-      - package: W1dgetKit
-        product: W1dgetKit
+      - target: W1dgetKit
+        embed: false
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
     info:
@@ -135,10 +163,11 @@ targets:
     platform: macOS
     sources: [W1dgetKit/Sources/w1dget]
     dependencies:
-      - package: W1dgetKit
-        product: W1dgetKit
+      - target: W1dgetKit
+        embed: false
     settings:
       base:
         PRODUCT_NAME: w1dget-mcp
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).mcp
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
         SKIP_INSTALL: YES

@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v xcodegen >/dev/null || { echo "xcodegen is missing: brew install xcodegen"; exit 1; }
 [[ -f Config/Local.xcconfig ]] || { echo "Copy Config/Local.xcconfig.example to Config/Local.xcconfig and set your team."; exit 1; }
-derived="$PWD/build"
+derived="$PWD/build/install.noindex"
 xcodegen generate -q
-xcodebuild -project W1dget.xcodeproj -scheme W1dget -configuration Release -derivedDataPath "$derived" -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES -quiet build
+xcodebuild -project W1dget.xcodeproj -scheme W1dget -configuration Release -derivedDataPath "$derived" -destination "platform=macOS,arch=$(uname -m)" ONLY_ACTIVE_ARCH=YES DEPLOYMENT_POSTPROCESSING=YES -quiet build
 app="$derived/Build/Products/Release/W1dget.app"
 codesign --verify --deep --strict "$app"
 osascript -e 'if application id "com.beg1nner.w1dget.app" is running then tell application id "com.beg1nner.w1dget.app" to quit' 2>/dev/null || true

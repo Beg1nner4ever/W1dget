@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Builds the downloadable W1dget: universal, signed with Developer ID, notarized and stapled.
-# Leaves W1dget.dmg and appcast.xml in build/release, ready for a GitHub release named v<version>.
+# Leaves W1dget.dmg and appcast.xml in build/release.noindex/out, ready for a GitHub release named v<version>.
 #
 # Needs Config/Local.xcconfig, a "Developer ID Application" certificate, and a way to notarize:
 # either Config/notarize.local.sh (git-ignored; gets a file, exits 0 once Apple accepts it),
@@ -16,7 +16,9 @@ cd "$(dirname "$0")/.."
 public_key="FbgUmr9kFC0ejtMKQ2l76sO0NsWmrnPCFi9vELT5b08="
 version=$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)
 team=$(sed -n 's/^DEVELOPMENT_TEAM *= *//p' Config/Local.xcconfig)
-out=build/release
+# Spotlight and Launchpad skip .noindex folders, so a build never shows up as a second W1dget.
+derived=build/release.noindex
+out=$derived/out
 rm -rf "$out"; mkdir -p "$out"
 key=$(mktemp); trap 'rm -f "$key"' EXIT
 printf '%s' "${APP_STORE_CONNECT_API_KEY_KEY:-}" > "$key"
@@ -35,7 +37,7 @@ notarize() {
 
 echo "==> Building W1dget $version"
 xcodegen generate -q
-xcodebuild archive -project W1dget.xcodeproj -scheme W1dget -configuration Release -derivedDataPath build \
+xcodebuild archive -project W1dget.xcodeproj -scheme W1dget -configuration Release -derivedDataPath "$derived" \
   -destination 'generic/platform=macOS' -archivePath "$out/W1dget.xcarchive" \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" OTHER_CODE_SIGN_FLAGS=--timestamp \
   SPARKLE_PUBLIC_ED_KEY="$public_key" -quiet
@@ -48,11 +50,13 @@ plutil -insert teamID -string "$team" "$out/export.plist"
 xcodebuild -exportArchive -archivePath "$out/W1dget.xcarchive" -exportPath "$out/export" -exportOptionsPlist "$out/export.plist" -quiet
 app="$out/export/W1dget.app"
 
-for binary in MacOS/W1dget PlugIns/W1dgetWidget.appex/Contents/MacOS/W1dgetWidget Helpers/w1dget-mcp; do
+for binary in MacOS/W1dget PlugIns/W1dgetWidget.appex/Contents/MacOS/W1dgetWidget Helpers/w1dget-mcp Frameworks/W1dgetKit.framework/W1dgetKit \
+  Frameworks/Sparkle.framework/{Sparkle,Autoupdate,Updater.app/Contents/MacOS/Updater}; do
   archs=" $(lipo -archs "$app/Contents/$binary") "
   [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]] || { echo "$binary isn't universal" >&2; exit 1; }
 done
 codesign --verify --deep --strict "$app"
+[[ "$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist")" == "$public_key" ]] || { echo "The app lost its update key" >&2; exit 1; }
 
 echo "==> Notarizing the app"
 ditto -c -k --keepParent "$app" "$out/app.zip"
@@ -64,7 +68,7 @@ echo "==> Notarizing the disk image"
 mkdir "$out/dmg"
 ditto "$app" "$out/dmg/W1dget.app"
 ln -s /Applications "$out/dmg/Applications"
-hdiutil create -quiet -volname W1dget -srcfolder "$out/dmg" -format UDZO "$out/W1dget.dmg"
+hdiutil create -quiet -volname W1dget -srcfolder "$out/dmg" -format ULMO "$out/W1dget.dmg"
 codesign --timestamp --sign "Developer ID Application" "$out/W1dget.dmg"
 notarize "$out/W1dget.dmg"
 xcrun stapler staple -q "$out/W1dget.dmg"
@@ -72,7 +76,7 @@ xcrun stapler staple -q "$out/W1dget.dmg"
 echo "==> Signing the update"
 mkdir "$out/feed"
 cp "$out/W1dget.dmg" "$out/feed/"
-security find-generic-password -s w1dget-sparkle-key -w | build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast \
+security find-generic-password -s w1dget-sparkle-key -w | "$derived"/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast \
   --ed-key-file - --download-url-prefix "https://github.com/Beg1nner4ever/W1dget/releases/download/v$version/" "$out/feed"
 mv "$out/feed/appcast.xml" "$out/appcast.xml"
 grep -q 'sparkle:edSignature' "$out/appcast.xml" || { echo "The update isn't signed" >&2; exit 1; }

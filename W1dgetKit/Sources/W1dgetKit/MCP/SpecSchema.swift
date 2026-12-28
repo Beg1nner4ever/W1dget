@@ -12,6 +12,21 @@ public enum SpecSchema {
         try! JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
     }
 
+    /// MCP clients can send all three spec tools to the model on every turn.
+    /// Keep the full field reference on create, and all the same validation
+    /// constraints on the other two without repeating the prose.
+    static func compact(_ schema: [String: Any]) -> [String: Any] {
+        var result = schema
+        result.removeValue(forKey: "description")
+        if let properties = schema["properties"] as? [String: [String: Any]] {
+            result["properties"] = properties.mapValues(compact)
+        }
+        if let items = schema["items"] as? [String: Any] {
+            result["items"] = compact(items)
+        }
+        return result
+    }
+
     static func enumList<E: CaseIterable & RawRepresentable>(_: E.Type) -> String
         where E.RawValue == String {
         "[" + E.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ",") + "]"

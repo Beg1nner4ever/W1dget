@@ -112,6 +112,10 @@ case "draw":
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(await Drawing.inProcess.draw(request)))
 
+case "pictures":
+    // For the app: a list of `PictureOrder` on stdin, a `WidgetPicture` per line on stdout.
+    do { try await WidgetPicture.serve() } catch { fail("pictures expects a list of orders on stdin") }
+
 case "serve":
     let store = storeOption(args)
     let http = MCPHTTPServer(mcp: WidgetMCPServer(store: store), port: portOption(args)) { state in

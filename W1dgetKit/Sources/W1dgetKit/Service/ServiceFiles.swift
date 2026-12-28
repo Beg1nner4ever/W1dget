@@ -124,9 +124,9 @@ public extension SpecStore {
         (try? JSONDecoder().decode(ServiceSettings.self, from: Data(contentsOf: settingsURL))) ?? ServiceSettings()
     }
 
-    func saveSettings(_ settings: ServiceSettings) {
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(settings).write(to: settingsURL, options: .atomic)
+    func saveSettings(_ settings: ServiceSettings) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try JSONEncoder().encode(settings).write(to: settingsURL, options: .atomic)
     }
 
     func loadServiceStatus() -> ServiceStatus? {
@@ -176,13 +176,20 @@ public enum ServiceControl {
     /// service isn't registered (W1dget was never opened, or was turned off).
     @discardableResult
     public static func start(restart: Bool = false) -> Bool {
+        launchctl(["kickstart"] + (restart ? ["-k"] : [])) == 0
+    }
+
+    /// Whether launchd has never heard of the service. Any other trouble isn't cured by registering it again.
+    public static func isUnknown() -> Bool { launchctl(["print"]) == 113 }
+
+    private static func launchctl(_ arguments: [String]) -> Int32? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        p.arguments = ["kickstart"] + (restart ? ["-k"] : []) + ["gui/\(getuid())/\(label)"]
+        p.arguments = arguments + ["gui/\(getuid())/\(label)"]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return false }
+        do { try p.run() } catch { return nil }
         p.waitUntilExit()
-        return p.terminationStatus == 0
+        return p.terminationStatus
     }
 }
