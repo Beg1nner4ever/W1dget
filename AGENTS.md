@@ -50,9 +50,9 @@ App, service and extension talk only through files in the App Group folder.
 - An empty `NSToolbar` swallows clicks in the title bar. Use real toolbar items.
 - The app's overviews show pictures from the helper (`w1dget-mcp pictures`). Drawing a widget or
   running its script in the app costs tens of MB it never gives back; only the detail view does.
-- Text with a fixed size on a page can give the window a minimum height and push the sidebar out of
-  view. `RootView` sets the detail's minimum to 0; keep that.
-- Off-screen captures (`cacheDisplay`) leave the sidebar blank: they can't draw its glass.
+- Text with a fixed size on a page can give the window a minimum height, which cuts off its top.
+  `RootView` sets the page's minimum to 0; keep that.
+- Off-screen captures (`cacheDisplay`) can't draw glass, so the toolbar can look blank in them.
 - `W1dgetKit` is a framework in `project.yml` and a package for `swift test`. New engine files are
   picked up by both.
 - Builds go to `*.noindex` folders, or Spotlight and macOS find a second W1dget. Unregister any copy

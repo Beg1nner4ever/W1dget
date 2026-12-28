@@ -14,6 +14,7 @@ extension AppModel {
         case "gallery": place = .gallery
         case "open": selection = documents.first { $0.spec.name == value("name") }?.id
         case "add": if let item = GalleryItem.all.first(where: { $0.id == value("id") }) { ShownSize.set(item.size, for: add(item.spec, note: "Added from the gallery").id) }
+        case "favorite": if let doc = documents.first(where: { $0.spec.name == value("name") }) { toggleFavorite(doc) }
         case "look": UserDefaults.standard.set(value("to"), forKey: AppLook.key); AppLook.current.apply()
         case "developer": UserDefaults.standard.set(value("on") == "1", forKey: DeveloperMode.key)
         case "agent": if let agent = LocalAgent(rawValue: value("name")) { maker.preferred = agent }

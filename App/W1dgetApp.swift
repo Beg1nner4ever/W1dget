@@ -94,7 +94,6 @@ extension AppModel {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
-    @State private var columns = NavigationSplitViewVisibility.all
     @State private var newName = ""
 
     var body: some View {
@@ -114,22 +113,22 @@ struct RootView: View {
     @ViewBuilder
     private var main: some View {
         @Bindable var model = model
-        NavigationSplitView(columnVisibility: $columns) {
-            Sidebar().navigationSplitViewColumnWidth(min: 190, ideal: 216, max: 280)
-        } detail: {
+        NavigationStack {
             VStack(spacing: 0) {
                 Notices()
                 switch model.place {
-                case .widgets:
-                    HomeView().navigationTitle("My widgets").searchable(text: $model.search, prompt: "Search widgets")
-                case .gallery:
-                    GalleryView().navigationTitle("Gallery").searchable(text: $model.search, prompt: "Find a widget")
+                case .widgets, .gallery:
+                    Group { if model.place == .gallery { GalleryView() } else { HomeView() } }
+                        .navigationTitle(model.place == .gallery ? "Gallery" : "My widgets")
+                        .searchable(text: $model.search, prompt: model.place == .gallery ? "Search the gallery" : "Search widgets")
+                        .toolbar { OverviewToolbar() }
+                        .modifier(NoTitle())
                 case .widget:
                     if let doc = model.selected { DetailView(document: doc).id(doc.id).navigationTitle(doc.spec.name) }
                 }
             }
             // Without this, a banner's wrapping text sets a minimum height, measured at its narrowest.
-            // The window then lays everything out taller than itself, and the sidebar slides out of view.
+            // The window then lays everything out taller than itself and cuts off the top.
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .background(Theme.canvas)
         }
@@ -137,8 +136,7 @@ struct RootView: View {
         .font(Theme.body)
         .tint(Theme.accent)
         .onChange(of: model.place) { old, new in
-            // A widget gets the whole window; coming back restores the sidebar.
-            if case .widget = new { columns = .detailOnly } else if case .widget = old { columns = .all }
+            // Opening a widget from a search and coming back keeps the search.
             if case .widget = new {} else if case .widget = old {} else { model.search = "" }
         }
         .sheet(isPresented: $model.showsConnect) { ConnectView().environment(model) }
@@ -188,68 +186,29 @@ private struct Dialogs: ViewModifier {
     }
 }
 
-struct Sidebar: View {
+/// The two places in the window, and the way to settings.
+struct OverviewToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
-    var body: some View {
+    var body: some ToolbarContent {
         @Bindable var model = model
-        List(selection: Binding(get: { Optional(model.place) }, set: { if let place = $0 { model.place = place } })) {
-            Label("My widgets", systemImage: "square.grid.2x2").badge(model.documents.count).tag(AppModel.Place.widgets)
-            Label("Gallery", systemImage: "books.vertical").tag(AppModel.Place.gallery)
-            let favorites = model.documents.filter(model.isFavorite)
-            if !favorites.isEmpty {
-                Section("Favorites") {
-                    ForEach(favorites) { doc in
-                        Label(doc.spec.name, systemImage: "star").tag(AppModel.Place.widget(doc.id)).contextMenu { WidgetMenu(document: doc) }
-                    }
-                }
+        ToolbarItem(placement: .principal) {
+            Picker("Show", selection: $model.place) {
+                Text("My widgets").tag(AppModel.Place.widgets)
+                Text("Gallery").tag(AppModel.Place.gallery)
             }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { StatusFooter() }
-        .toolbar(removing: model.selection == nil ? nil : .sidebarToggle)
+        ToolbarItem(placement: .primaryAction) {
+            SettingsLink { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)")
+        }
     }
 }
 
-/// One glance: does everything run? And the way to settings.
-struct StatusFooter: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: isFine ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundStyle(isFine ? Theme.accent : Theme.warning)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                if let agent = model.maker.agent {
-                    Text("Uses \(agent.name)").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                } else if model.maker.installed != nil {
-                    Button("Connect an app…") { model.showsConnect = true }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Theme.accent)
-                }
-            }
-            .lineLimit(1)
-            Spacer(minLength: 0)
-            SettingsLink { Image(systemName: "gearshape").frame(width: 28, height: 28).contentShape(Rectangle()) }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.secondary)
-                .help("Settings (⌘,)")
-                .accessibilityLabel("Settings")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    private var isFine: Bool { model.service.state == .running || model.service.state == .starting }
-
-    private var title: String {
-        switch model.service.state {
-        case .running: "Updates are on"
-        case .starting: "Starting…"
-        case .off: "Updates are paused"
-        case .needsApproval: "Needs your permission"
-        case .failed: "Updates stopped"
-        }
+/// The switch already says where you are. macOS 14 can't hide the title without losing its name in menus.
+private struct NoTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) { content.toolbar(removing: .title) } else { content }
     }
 }
 

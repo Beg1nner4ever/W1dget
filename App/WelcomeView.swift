@@ -171,18 +171,18 @@ struct AppSuggestion: View {
     var body: some View {
         let connections = model.connections
         if let app = connections.suggestion {
-            HStack(spacing: 12) {
-                AppIcon(app: app, size: 28)
-                Text("\(app.name) is on this Mac. Connect it to ask for widgets from there too.").fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button("Not now") { connections.decline(app) }.buttonStyle(.plainLink(Theme.secondary))
+            // Optional, so it stays a quiet line: it must not look like a step you have to take.
+            HStack(spacing: 8) {
+                AppIcon(app: app, size: 18)
+                Text("You can also ask for widgets from \(app.name).").foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                 if connections.working.contains(app.id) { ProgressView().controlSize(.small) } else {
-                    Button("Connect") { Task { await connections.connect(app); await model.maker.locateAgents(); model.showsConnect = true } }.buttonStyle(.soft)
+                    Button("Connect it") { Task { await connections.connect(app); await model.maker.locateAgents(); model.showsConnect = true } }.buttonStyle(.plainLink)
                 }
+                Spacer(minLength: 8)
+                Button { connections.decline(app) } label: { Image(systemName: "xmark").imageScale(.small).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.secondary).help("Not now").accessibilityLabel("Not now")
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line) }
+            .padding(.horizontal, 4)
         }
     }
 }
