@@ -180,8 +180,8 @@ public struct AgentApp: Identifiable, Sendable {
             case .toml, .goose:
                 let block = try block(old ?? Data())
                 if remove && block.address == nil { return }
-                if !remove && block.address == endpoint && block.enabled { return }
-                new = try block.updating(remove ? nil : endpoint, existing: old, check: SettingsCheck(cli: tool(home: home, path: path), app: id, path: path))
+                if !remove && block.address == endpoint && block.enabled && id != "goose" { return }
+                new = try block.updating(remove ? nil : endpoint)
             default:
                 let root = try AgentJSON(old ?? Data("{}".utf8), comments: allowsComments)
                 let servers = try root.child(section) ?? AgentJSON(Data("{}".utf8))
@@ -217,6 +217,8 @@ public struct AgentApp: Identifiable, Sendable {
                 new = root.setting(section, to: servers.setting("w1dget", to: value))
                 _ = try AgentJSON(new, comments: allowsComments)
             }
+            // Goose's entry was just confirmed by a real parser, also when nothing had to change.
+            if new == old { return }
             try SettingsFile.save(new, to: url, replacing: old)
         } catch let error as SetupError { throw error }
         catch { throw SetupError.write }

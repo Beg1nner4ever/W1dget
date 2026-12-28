@@ -59,7 +59,13 @@ enum SettingsFile {
             // Trade places, then look at what was really there: the app may have saved just now.
             var placed = Identity(temp)
             try swap(0)
-            if (try? read(temp)).flatMap({ $0 }) == old { return }
+            let displaced = Identity(temp)
+            if (try? read(temp)).flatMap({ $0 }) == old {
+                // An app that had the file open still writes to the old one. Give it a moment.
+                var waits = 0
+                while waits < 10, Identity(temp) == displaced { usleep(50_000); waits += 1 }
+                if waits == 10 { return }
+            }
             // It had. Its file goes back, and should it have saved yet again meanwhile, that one does.
             for count in 1...20 {
                 let theirs = Identity(temp)

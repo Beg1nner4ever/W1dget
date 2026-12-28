@@ -57,8 +57,7 @@ struct TOMLBlock: ServerBlock {
         isLimited = allowed.map { !$0.contains("create_widget") } ?? false || blocked?.contains("create_widget") == true
     }
 
-    func updating(_ endpoint: String?, existing: Data?, check: SettingsCheck) throws -> Data {
-        if existing != nil { try check.toml(Data(bytes)) }
+    func updating(_ endpoint: String?) throws -> Data {
         var result = bytes
         if let endpoint, let url {
             // From the back, so that the places found stay right. Timeouts, limits and approvals stay.
@@ -76,7 +75,6 @@ struct TOMLBlock: ServerBlock {
         // Read it again: everything that isn't ours must still be there, byte for byte.
         let after = try TOMLBlock(new)
         guard after.address == endpoint, after.others == others else { throw SetupError.invalid }
-        if existing != nil { try check.toml(new) }
         return new
     }
 

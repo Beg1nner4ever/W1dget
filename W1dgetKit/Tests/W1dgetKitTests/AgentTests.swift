@@ -143,18 +143,6 @@ struct AgentTests {
         defer { home.remove() }
         let app = try #require(AgentApp.all.first { $0.id == id })
         let file = ".\(id)/config.toml"
-        // Stand in for the two vendor parsers. Codex may warn on valid files.
-        // Grok prints errors to stderr but still exits successfully.
-        try home.put("bin/\(id)", """
-        #!/bin/sh
-        test "$*" = "mcp list --json" || exit 1
-        cd "$HOME" || exit 1
-        if /usr/bin/grep -q 'broken' '.\(id)/config.toml'; then
-          echo 'fixture-only' >&2
-          exit \(id == "grok" ? 0 : 1)
-        fi
-        \(id == "codex" ? "echo warning >&2" : "true")
-        """, mode: 0o700)
         let before = "# keep\n[mcp_servers.other]\nurl = 'https://example.org'\nheaders = { x = 'fixture-only' }\n"
         let after = "[mcp_servers.w1dget2]\nurl = \"https://example.org\"\n"
         let ours = """
@@ -222,7 +210,6 @@ struct AgentTests {
         let home = Home()
         defer { home.remove() }
         let app = try #require(AgentApp.all.first { $0.id == id })
-        try home.put("bin/codex", "#!/bin/sh\nexit 0\n", mode: 0o700)
         let (file, text) = id == "codex"
             ? (".codex/config.toml", "model = \"x\"\r\n[mcp_servers.w1dget]\r\nurl = \"\(home.endpoint)\" # ours\n[mcp_servers.other]\nurl = \"https://example.org\"\r\n")
             : (".config/goose/config.yaml", "extensions:\r\n  w1dget:\r\n    uri: \"\(home.endpoint)\" # ours\n  other:\n    uri: \"https://example.org\"\r\n")
@@ -316,7 +303,6 @@ struct AgentTests {
     @Test func leavesTextThatOnlyLooksLikeOurs() async throws {
         let home = Home()
         defer { home.remove() }
-        try home.put("bin/codex", "#!/bin/sh\nexit 0\n", mode: 0o700)
         let codex = try #require(AgentApp.all.first { $0.id == "codex" }), goose = try #require(AgentApp.all.first { $0.id == "goose" })
         let example = "[mcp_servers.w1dget]\nurl = \"\(home.previous)\"\n"
         for text in ["developer_instructions = \"\"\"\u{200D}\n\(example)# end\"\"\"\n", "notes = '''\n\(example)'''\n[a.\"b.c\"] # x\nlist = [ # ]\n \"]\",\n]\n",
@@ -343,7 +329,6 @@ struct AgentTests {
     func keepsAnAddressWithLimits(_ extra: String) async throws {
         let home = Home()
         defer { home.remove() }
-        try home.put("bin/codex", "#!/bin/sh\nexit 0\n", mode: 0o700)
         for (id, file, text) in [("codex", ".codex/config.toml", "[mcp_servers.w1dget]\nurl = \"\(home.previous)\(extra)\"\n"),
                                  ("cursor", ".cursor/mcp.json", "{\"mcpServers\":{\"w1dget\":{\"url\":\"\(home.previous)\(extra)\"}}}"),
                                  ("goose", ".config/goose/config.yaml", "extensions:\n  w1dget:\n    uri: \"\(home.previous)\(extra)\"\n")] {
@@ -370,5 +355,34 @@ struct AgentTests {
         try home.put(".claude.json", text)
         await #expect(throws: SetupError.write) { try await home.connect(app) }
         #expect(try home.read(".claude.json") == text)
+    }
+
+    /// An app that opened the file before we replaced it writes into the old one.
+    @Test func aWriteToTheOpenFileIsKept() throws {
+        let home = Home()
+        defer { home.remove() }
+        try home.put("a.json", "old")
+        let url = home.directory.appendingPathComponent("a.json"), open = try FileHandle(forWritingTo: url)
+        #expect(throws: SetupError.changed) {
+            try SettingsFile.save(Data("ours".utf8), to: url, replacing: Data("old".utf8)) {
+                if $0 == 0 { DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { try? open.write(contentsOf: Data("their".utf8)); try? open.close() } }
+            }
+        }
+        #expect(try home.read("a.json") == "their")
+    }
+
+    @Test func gooseIsConnectedOnlyWhenItReallyIs() async throws {
+        let home = Home()
+        defer { home.remove() }
+        let app = try #require(AgentApp.all.first { $0.id == "goose" }), file = ".config/goose/config.yaml"
+        try home.put(file, "extensions:\n  w1dget:\n    \"enabled\": false\n    uri: \"\(home.endpoint)\"\n")
+        #expect(home.state(app) == .outdated)
+        try await home.connect(app)
+        #expect(try home.read(file).contains("\"enabled\": true"))
+        let text = "extensions:\n  other:\n    description: \"text\n  w1dget:\n    uri: \(home.endpoint)\n    end\"\n"
+        try home.put(file, text)
+        #expect(home.state(app) == .found)
+        await #expect(throws: SetupError.self) { try await home.connect(app) }
+        #expect(try home.read(file) == text)
     }
 }

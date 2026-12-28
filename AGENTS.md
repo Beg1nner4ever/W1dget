@@ -95,7 +95,7 @@ never on what the agent prints.
 ## Connecting apps
 
 `AgentApp.all` lists the apps W1dget finds and connects. It edits each app's settings file in place:
-never re-encode the file, never run the app or a login shell to find it, and refuse what it can't
+never re-encode the file, never run the app or a login shell, and refuse what it can't
 parse. A new app needs its documented user-wide file and the tests in `AgentTests`.
 
 Only Claude Code and Codex make widgets inside the app. Gemini, Grok, OpenCode and Copilot were tried
