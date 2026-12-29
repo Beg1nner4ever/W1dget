@@ -64,11 +64,12 @@ enum WidgetRegistrationRepair {
 
 /// The widget extension process that chronod runs.
 enum WidgetExtensionProcess {
-    private static let pattern = "W1dgetWidget.appex/Contents/MacOS/W1dgetWidget"
+    /// The exact process name. Matching whole command lines (`-f`) also hits a shell or agent that mentions it.
+    private static let name = "W1dgetWidget"
 
     /// When the oldest running extension process launched; nil when none runs.
     static func launchDate() -> Date? {
-        let pids = WidgetRegistrationRepair.run("/usr/bin/pgrep", "-f", pattern)
+        let pids = WidgetRegistrationRepair.run("/usr/bin/pgrep", "-x", "-U", "\(getuid())", name)
             .split(whereSeparator: \.isNewline)
             .compactMap { pid_t($0) }
         return pids.compactMap(startTime).min()
@@ -76,7 +77,7 @@ enum WidgetExtensionProcess {
 
     /// Stops it; WidgetKit relaunches it from the installed build on the next timeline request.
     static func terminate() {
-        WidgetRegistrationRepair.run("/usr/bin/pkill", "-f", pattern)
+        WidgetRegistrationRepair.run("/usr/bin/pkill", "-x", "-U", "\(getuid())", name)
     }
 
     private static func startTime(of pid: pid_t) -> Date? {
