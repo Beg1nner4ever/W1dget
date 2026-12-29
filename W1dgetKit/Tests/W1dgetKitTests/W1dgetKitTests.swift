@@ -1618,3 +1618,55 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         #expect(store.load(doc.id)?.variants.isEmpty == true)
     }
 }
+
+@Suite struct DesktopChoiceTests {
+    private func store() -> SpecStore { SpecStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("w1dget-\(UUID().uuidString)")) }
+    @discardableResult private func add(_ name: String, live: Int = 0, to store: SpecStore, families: [WidgetFamilyKind] = [.small, .medium]) throws -> WidgetDocument {
+        let doc = WidgetDocument(prompts: [], spec: WidgetSpec(name: name, liveSeconds: live, dataSources: live > 0 ? [DataSource(id: "c", command: "date")] : [], layouts: families.map { .init(family: $0, root: "r", nodes: []) }))
+        try store.save(doc)
+        return doc
+    }
+
+    @Test func editingAnotherWidgetKeepsWhatIsOnTheDesktop() throws {
+        let store = store(); defer { try? FileManager.default.removeItem(at: store.root) }
+        let first = try add("First", to: store)
+        #expect(store.desktopChoice(family: .medium, live: false)?.id == first.id)
+        try add("Second", to: store)
+        #expect(store.desktopChoice(family: .medium, live: false)?.id == first.id)
+    }
+
+    @Test func eachKindAndSizeHasItsOwnChoice() throws {
+        let store = store(); defer { try? FileManager.default.removeItem(at: store.root) }
+        let a = try add("A", to: store), b = try add("B", to: store), live = try add("L", live: 5, to: store)
+        store.setDesktopChoice(a.id, family: .small, live: false)
+        store.setDesktopChoice(b.id, family: .medium, live: false)
+        #expect(store.desktopChoice(family: .small, live: false)?.id == a.id)
+        #expect(store.desktopChoice(family: .medium, live: false)?.id == b.id)
+        #expect(store.desktopChoice(family: .medium, live: true)?.id == live.id)
+        // Deleting the chosen one moves on to another instead of leaving the place empty.
+        store.delete(b.id)
+        #expect(store.desktopChoice(family: .medium, live: false)?.id == a.id)
+    }
+
+    @Test func prefersAWidgetMadeForTheSize() throws {
+        let store = store(); defer { try? FileManager.default.removeItem(at: store.root) }
+        let large = try add("Large", to: store, families: [.large])
+        try add("Small", to: store, families: [.small])
+        #expect(store.desktopChoice(family: .large, live: false)?.id == large.id)
+    }
+
+    @Test func knowsWhetherAPlaceFollowsTheChoice() throws {
+        let store = store(); defer { try? FileManager.default.removeItem(at: store.root) }
+        #expect(!store.followsDesktopChoice(family: .medium, live: false, placed: 1))
+        store.noteDrawn(family: .medium, live: false, picked: nil)
+        #expect(store.followsDesktopChoice(family: .medium, live: false, placed: 1))
+        #expect(!store.followsDesktopChoice(family: .medium, live: false, placed: 0))
+        #expect(!store.followsDesktopChoice(family: .medium, live: true, placed: 1))
+        #expect(!store.followsDesktopChoice(family: .small, live: false, placed: 1))
+        // The user picks one in the Edit panel: the older note is about a place that is gone.
+        Thread.sleep(forTimeInterval: 0.02)
+        store.noteDrawn(family: .medium, live: false, picked: UUID())
+        #expect(!store.followsDesktopChoice(family: .medium, live: false, placed: 1))
+        #expect(store.followsDesktopChoice(family: .medium, live: false, placed: 2))
+    }
+}

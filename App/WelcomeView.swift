@@ -11,6 +11,7 @@ struct WelcomeView: View {
     @State private var step = Step.pick
     @State private var picked: [String] = []
     @State private var added: WidgetDocument?
+    @State private var needsPicking = false
 
     enum Step: Int, CaseIterable { case pick, connect, place }
 
@@ -30,8 +31,16 @@ struct WelcomeView: View {
                     switch step {
                     case .pick: pick
                     case .connect: connect
-                    case .place: PlaceSteps(name: added?.spec.name, kind: added?.spec.effectiveLiveSeconds == nil ? "W1dget" : "W1dget Live", size: added.map { ShownSize.of($0, families: $0.spec.supportedFamilies) } ?? .medium)
+                    case .place:
+                        let size = added.map { ShownSize.of($0, families: $0.spec.supportedFamilies) } ?? .medium
+                        PlaceSteps(name: needsPicking ? added?.spec.name : nil, kind: added?.spec.effectiveLiveSeconds == nil ? "W1dget" : "W1dget Live", size: size)
                             .frame(maxWidth: 700)
+                            .task {
+                                guard let added else { return }
+                                // Someone back here may have a widget on the desktop already. Leave that one alone.
+                                needsPicking = await model.canSwap(size, live: added.spec.effectiveLiveSeconds != nil)
+                                if !needsPicking { model.showOnDesktop(WidgetInstance(document: added), family: size) }
+                            }
                     }
                 }
                 .padding(.horizontal, 24)

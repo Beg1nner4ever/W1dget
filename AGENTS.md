@@ -47,6 +47,11 @@ App, service and extension talk only through files in the App Group folder.
   decorative `scaledToFill` images. Screenshots and accessibility presses do not reveal this.
 - An update moves the old app aside while its service still runs. `proc_pidpath` then gives the new
   place, so the service looks dead and `kickstart` without `-k` does nothing: see `isLeftBehind`.
+- After an update macOS keeps the old widget extension running and refuses what it draws ("Bundle version
+  did not match"), so the desktop goes blank. The service stops it at launch (`replaceOldExtension`).
+  To test an update, install over a copy whose extension is running, then check chronod's log.
+- An app can't set the Edit panel's choice. A place without one shows `desktopChoice` (`Desktop.swift`),
+  one per kind and size, which Put on desktop changes. An Edit panel choice always wins.
 - An empty `NSToolbar` swallows clicks in the title bar. Use real toolbar items.
 - The app's overviews show pictures from the helper (`w1dget-mcp pictures`). Drawing a widget or
   running its script in the app costs tens of MB it never gives back; only the detail view does.

@@ -182,7 +182,7 @@ private struct Dialogs: ViewModifier {
             }
             .confirmationDialog("Delete “\(model.pendingDeletion?.spec.name ?? "")”?", isPresented: isPresent(\.pendingDeletion), presenting: model.pendingDeletion) { doc in
                 Button("Delete", role: .destructive) { model.delete(doc) }
-            } message: { _ in Text("This removes the widget and its earlier versions. Copies on your desktop go blank.") }
+            } message: { _ in Text("This removes the widget and its earlier versions. If it is on your desktop, that place will need another one.") }
     }
 }
 

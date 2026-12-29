@@ -59,7 +59,7 @@ public enum DesignGuide {
         For edits get_widget first, preserve unrelated details. Fix problems with update_widget(id,spec) \
         using the full spec. Design advice is optional. Inspect preview_widget(id,appearance="both") \
         for every size in one call. Check clipping, contrast and whether the answer reads first. \
-        The user adds it via Edit Widgets → W1dget on their desktop.
+        The user opens it in W1dget and chooses Put on desktop.
         """
     }
 

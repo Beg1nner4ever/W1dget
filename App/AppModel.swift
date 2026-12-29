@@ -230,6 +230,34 @@ final class AppModel {
         UserDefaults.standard.set(favorites.map(\.uuidString), forKey: "favorites")
     }
 
+    // MARK: Desktop
+
+    /// Whether a W1dget of this size on the desktop shows whatever is chosen here. One that got its
+    /// own choice in macOS's Edit panel keeps that.
+    func canSwap(_ family: WidgetFamilyKind, live: Bool) async -> Bool {
+        let kind = live ? WidgetKinds.live : WidgetKinds.regular
+        #if DEBUG
+        // Lets a script see the page for a widget that is on the desktop, which only a person can put there.
+        if UserDefaults.standard.bool(forKey: "debugPlaced") { return true }
+        #endif
+        let placed: Int = await withCheckedContinuation { done in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                done.resume(returning: ((try? result.get()) ?? []).filter { $0.kind == kind && $0.family == family.widgetFamily }.count)
+            }
+        }
+        return store.followsDesktopChoice(family: family, live: live, placed: placed)
+    }
+
+    /// What such a place shows now.
+    func onDesktop(_ family: WidgetFamilyKind, live: Bool) -> WidgetInstance? { store.desktopChoice(family: family, live: live) }
+
+    func showOnDesktop(_ instance: WidgetInstance, family: WidgetFamilyKind) {
+        let live = instance.spec.effectiveLiveSeconds != nil
+        store.setDesktopChoice(instance.id, family: family, live: live)
+        reloadDesktop()
+        ChronoReloader.reload(kind: live ? WidgetKinds.live : WidgetKinds.regular)
+    }
+
     // MARK: Gallery
 
     @ObservationIgnored private var previews: [String: ScriptEngine.Output] = [:]
@@ -587,8 +615,8 @@ final class AppModel {
 
     private func extensionChecked(runningSince launched: Date?) {
         let problem = store.extensionProblem(extensionExecutable: WidgetExtension.executable, runningSince: launched)
-        // Not serving is almost always a stale copy macOS remembers: fix it once without asking.
-        if case .notServing = problem, !triedRepair {
+        // An extension left from before an update, or a stale copy macOS remembers: fix it once without asking.
+        if problem != nil, !triedRepair {
             triedRepair = true
             repairExtension()
             return
@@ -609,5 +637,11 @@ final class AppModel {
             isRepairing = false
             checkExtension()
         }
+    }
+}
+
+extension WidgetFamilyKind {
+    var widgetFamily: WidgetFamily {
+        switch self { case .small: .systemSmall; case .medium: .systemMedium; case .large: .systemLarge; case .extraLarge: .systemExtraLarge }
     }
 }
