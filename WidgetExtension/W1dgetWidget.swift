@@ -32,10 +32,6 @@ struct WidgetSpecQuery: EntityQuery {
     func suggestedEntities() async throws -> [WidgetSpecEntity] {
         SpecStore().instances().map(WidgetSpecEntity.init)
     }
-
-    func defaultResult() async -> WidgetSpecEntity? {
-        SpecStore().list().first { $0.spec.effectiveLiveSeconds == nil }.map { WidgetSpecEntity(WidgetInstance(document: $0)) }
-    }
 }
 
 /// Options for the regular kind: live widgets belong to "W1dget Live", which the app
@@ -153,23 +149,30 @@ struct SpecEntry: TimelineEntry {
     var instanceID: UUID?
     /// In the widget gallery: show what W1dget does, not one of the user's widgets.
     var isGalleryPreview = false
+    /// Nothing drawn yet, or the Mac is locked.
+    var isPlaceholder = false
+    /// The widget picked for this place was deleted.
+    var isGone = false
 
     static let gallery = SpecEntry(date: .now, document: nil, context: .empty, isGalleryPreview: true)
+    static let placeholder = SpecEntry(date: .now, document: nil, context: .empty, isPlaceholder: true)
 }
 
 struct SpecProvider: AppIntentTimelineProvider {
-    func placeholder(in context: Context) -> SpecEntry {
-        .gallery
-    }
+    // Also stands in on the desktop while the Mac is locked, so it mustn't look like the gallery's
+    // "pick a widget": that reads as if the choice was lost.
+    func placeholder(in context: Context) -> SpecEntry { .placeholder }
 
     func snapshot(for configuration: SelectWidgetIntent, in context: Context) async -> SpecEntry {
         // The gallery's preview stands for every widget the user can pick, so keep it generic.
         if context.isPreview { return .gallery }
-        return await Self.entry(widgetID: configuration.widget?.id, fetch: true)
+        return await Self.entry(widgetID: configuration.widget?.id, family: .init(context.family))
     }
 
     func timeline(for configuration: SelectWidgetIntent, in context: Context) async -> Timeline<SpecEntry> {
-        let entry = await Self.entry(widgetID: configuration.widget?.id, fetch: true, refreshMinutes: configuration.refresh.minutes)
+        let family = WidgetFamilyKind(context.family)
+        SpecStore().noteDrawn(family: family, live: false, picked: configuration.widget?.id)
+        let entry = await Self.entry(widgetID: configuration.widget?.id, family: family, refreshMinutes: configuration.refresh.minutes)
         log.debug("timeline for \(entry.document?.spec.name ?? "-", privacy: .public)")
         let minutes = configuration.refresh.minutes ?? entry.document?.spec.effectiveRefreshMinutes ?? 60
         let refresh = entry.date.addingTimeInterval(TimeInterval(minutes * 60))
@@ -189,17 +192,14 @@ struct SpecProvider: AppIntentTimelineProvider {
         }
     }
 
-    /// The entry for the widget with `widgetID`, or for `fallback`'s pick when none is chosen yet
-    /// (by default the first widget that isn't live: live ones go in the live kind).
-    static func entry(
-        widgetID: UUID?, fetch: Bool, refreshMinutes: Int? = nil,
-        fallback: (SpecStore) -> WidgetDocument? = { $0.list().first { $0.spec.effectiveLiveSeconds == nil } }
-    ) async -> SpecEntry {
+    /// The entry for the widget with `widgetID`, or for the one chosen in the app for this size
+    /// when none was picked in the Edit panel.
+    static func entry(widgetID: UUID?, family: WidgetFamilyKind, live: Bool = false, refreshMinutes: Int? = nil) async -> SpecEntry {
         let store = SpecStore()
         // Lets the app notice when this process outlived a rebuild and runs old code.
         if let launched = BuildStamp.launched { store.saveExtensionStatus(ExtensionStatus(executableModified: launched)) }
-        let instance = widgetID.flatMap { store.instance($0) } ?? fallback(store).map { WidgetInstance(document: $0) }
-        guard let instance else { return SpecEntry(date: .now, document: nil, context: .empty) }
+        let instance = if let widgetID { store.instance(widgetID) } else { store.desktopChoice(family: family, live: live) }
+        guard let instance else { return SpecEntry(date: .now, document: nil, context: .empty, isGone: widgetID != nil) }
         let doc = instance.document
         // Cache, state and refresh requests belong to the widget or variant on this desktop slot.
         let id = instance.id
@@ -224,14 +224,14 @@ struct SpecProvider: AppIntentTimelineProvider {
             return Date().timeIntervalSince(oldestFetch) < maxAge && doc.spec.dataSources.allSatisfy { c.values[$0.id] != nil }
         } ?? false
         let refreshRequested = store.consumeRefreshRequest(id)
-        if fetch, refreshRequested || !fresh, !doc.spec.dataSources.isEmpty || hasImages(doc.spec) {
+        if refreshRequested || !fresh, !doc.spec.dataSources.isEmpty || hasImages(doc.spec) {
             // Leave out what only the service fetches, so it isn't reported here as failing.
             var spec = doc.spec
             spec.dataSources.removeAll(where: \.needsService)
             ctx = await resolver.resolve(spec, storedState: store.loadState(id), parameters: instance.parameterValues)
                 .merged(withFallback: cached)
             store.saveCache(ctx, for: id)
-        } else if fetch, doc.spec.dataSources.contains(where: { $0.isScript }) {
+        } else if doc.spec.dataSources.contains(where: { $0.isScript }) {
             // Data is fresh; re-run the script sources so a button click's new state shows.
             ctx = await resolver.rerunScripts(doc.spec, context: store.context(ctx, for: instance))
             store.saveCache(ctx, for: id)
@@ -274,46 +274,51 @@ struct LiveWidgetOptions: DynamicOptionsProvider {
 /// regular widgets on the desktop don't redraw with them. Without the app it falls back to the
 /// spec's refresh interval and shows the last command output.
 struct LiveSpecProvider: AppIntentTimelineProvider {
-    func placeholder(in context: Context) -> SpecEntry { .gallery }
+    func placeholder(in context: Context) -> SpecEntry { .placeholder }
 
     func snapshot(for configuration: SelectLiveWidgetIntent, in context: Context) async -> SpecEntry {
         if context.isPreview { return .gallery }
-        return await entry(configuration)
+        return await entry(configuration, context)
     }
 
     func timeline(for configuration: SelectLiveWidgetIntent, in context: Context) async -> Timeline<SpecEntry> {
-        let entry = await entry(configuration)
+        SpecStore().noteDrawn(family: .init(context.family), live: true, picked: configuration.widget?.id)
+        let entry = await entry(configuration, context)
         log.debug("timeline for \(entry.document?.spec.name ?? "-", privacy: .public) (live)")
         let minutes = entry.document?.spec.effectiveRefreshMinutes ?? 60
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(TimeInterval(minutes * 60))))
     }
 
-    private func entry(_ configuration: SelectLiveWidgetIntent) async -> SpecEntry {
-        await SpecProvider.entry(widgetID: configuration.widget?.id, fetch: true) { store in
-            store.list().first { $0.spec.effectiveLiveSeconds != nil }
-        }
+    private func entry(_ configuration: SelectLiveWidgetIntent, _ context: Context) async -> SpecEntry {
+        await SpecProvider.entry(widgetID: configuration.widget?.id, family: .init(context.family), live: true)
     }
 }
 
 // MARK: - View
 
-struct SpecWidgetView: View {
-    let entry: SpecEntry
-    @Environment(\.widgetFamily) private var family
-
-    private var kind: WidgetFamilyKind {
-        switch family {
+private extension WidgetFamilyKind {
+    init(_ family: WidgetFamily) {
+        self = switch family {
         case .systemSmall: .small
         case .systemLarge: .large
         case .systemExtraLarge: .extraLarge
         default: .medium
         }
     }
+}
+
+struct SpecWidgetView: View {
+    let entry: SpecEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var kind: WidgetFamilyKind { .init(family) }
 
     var body: some View {
         if entry.isGalleryPreview {
             GalleryPreview(family: kind)
                 .containerBackground(for: .widget) { GalleryPreview.background }
+        } else if entry.isPlaceholder {
+            Pocket(width: 44).opacity(0.5).unredacted().containerBackground(.fill.tertiary, for: .widget)
         } else if let doc = entry.document, let layout = doc.spec.layout(for: kind) {
             SpecContentView(layout: layout, context: entry.context)
                 .widgetAppearance(doc.spec.appearance)
@@ -337,11 +342,13 @@ struct SpecWidgetView: View {
         } else {
             VStack(spacing: 6) {
                 Pocket(width: 44)
-                Text(entry.document == nil ? "Right-click, choose Edit and pick a widget" : "This widget has nothing to show")
+                Text(entry.document != nil ? "This widget has nothing to show"
+                    : entry.isGone ? "This widget was deleted. Click to choose another." : "Click to get your first widget.")
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
             }
+            .widgetURL(URL(string: "w1dget://home"))
             .containerBackground(.fill.tertiary, for: .widget)
         }
     }
@@ -356,7 +363,7 @@ struct GalleryPreview: View {
     var body: some View {
         let words = VStack(alignment: family == .medium ? .leading : .center, spacing: 3) {
             Text("Your widgets").font(.system(size: family == .small ? 14 : 18, weight: .semibold))
-            Text("Pick one after adding this.").font(.system(size: family == .small ? 11 : 13)).opacity(0.85)
+            Text("Choose which one in W1dget.").font(.system(size: family == .small ? 11 : 13)).opacity(0.85)
         }
         .foregroundStyle(Color(red: 0.89, green: 0.96, blue: 0.93))
         .multilineTextAlignment(family == .medium ? .leading : .center)

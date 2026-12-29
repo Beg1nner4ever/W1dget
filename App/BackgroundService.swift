@@ -34,6 +34,7 @@ enum BackgroundService {
             )
             Self.engine = engine
             engine.start()
+            replaceOldExtension(store)
             exitWhenUpdated()
         }
         RunLoop.main.run()
@@ -52,6 +53,29 @@ enum BackgroundService {
             ChronoReloader.reload(kind: WidgetKinds.live)
         case .live:
             ChronoReloader.reload(kind: WidgetKinds.live)
+        }
+    }
+
+    /// macOS keeps the widget extension of the version before an update running. It then refuses what
+    /// that one draws ("Bundle version did not match") and blanks the desktop for up to an hour.
+    /// An update always restarts this service, so this is the moment to stop it.
+    @MainActor
+    private static func replaceOldExtension(_ store: SpecStore) {
+        Task {
+            // The second look is for an extension that macOS started while the app was being replaced.
+            for wait in [2, 20] {
+                try? await Task.sleep(for: .seconds(wait))
+                let stopped = await Task.detached {
+                    guard case .olderBuild? = store.extensionProblem(extensionExecutable: WidgetExtension.executable, runningSince: WidgetExtensionProcess.launchDate())
+                    else { return false }
+                    WidgetExtensionProcess.terminate()
+                    return true
+                }.value
+                guard stopped else { continue }
+                log.notice("stopped the widget extension of an older version")
+                try? await Task.sleep(for: .seconds(1))
+                reload(.now)
+            }
         }
     }
 

@@ -292,7 +292,7 @@ public enum ExtensionProblem: Hashable, Sendable {
             return """
             The desktop widget extension is still running an older build (\(from)the installed one is from \(newer)), \
             so desktop widgets may not match previews. Restart it from the W1dget app, or run \
-            `pkill -f W1dgetWidget.appex`; macOS relaunches it with the current build.
+            `pkill -x W1dgetWidget`; macOS relaunches it with the current build.
             """
         case let .notServing(since):
             return """
