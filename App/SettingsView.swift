@@ -240,6 +240,10 @@ struct AppsSettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(spacing: 0) {
+                        row("Connect new apps by itself", "When you install another AI app, W1dget adds itself to that app's settings.") {
+                            Toggle("Connect new apps by itself", isOn: Binding(get: { model.connections.isAutomatic }, set: { model.connections.isAutomatic = $0; if $0 { model.lookForApps() } })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        }
+                        Divider()
                         row("Let AI apps make widgets", "Turn this off to shut every app out. Only apps on this Mac can connect.") {
                             Toggle("Let AI apps make widgets", isOn: Binding(get: { model.settings.mcpEnabled }, set: { on in model.updateSettings { $0.mcpEnabled = on } })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
                         }
@@ -258,7 +262,7 @@ struct AppsSettingsView: View {
             }
             .padding(24)
         }
-        .onAppear { port = String(model.settings.mcpPort); model.service.refresh() }
+        .onAppear { port = String(model.settings.mcpPort); model.service.refresh(); model.connections.seen() }
         .onDisappear { model.connections.forgetOutcomes() }
         .task { await model.maker.locateAgents() }
     }

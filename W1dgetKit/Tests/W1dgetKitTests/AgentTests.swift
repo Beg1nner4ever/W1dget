@@ -372,6 +372,18 @@ struct AgentTests {
         #expect(try home.read("a.json") == "their")
     }
 
+    /// Settings left by a removed app must not get it connected by itself.
+    @Test func leftoverSettingsAreNotAnInstalledApp() throws {
+        let home = Home()
+        defer { home.remove() }
+        let app = try #require(AgentApp.all.first { $0.id == "gemini" })
+        try home.put(".gemini/settings.json", "{}")
+        #expect(home.state(app) == .found)
+        #expect(!app.isInstalled(home: home.directory, path: home.path))
+        try home.put("bin/gemini", "#!/bin/sh\n", mode: 0o755)
+        #expect(app.isInstalled(home: home.directory, path: home.path))
+    }
+
     @Test func gooseIsConnectedOnlyWhenItReallyIs() async throws {
         let home = Home()
         defer { home.remove() }

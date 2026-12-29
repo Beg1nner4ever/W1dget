@@ -60,7 +60,7 @@ struct WelcomeView: View {
                     Button("Back") { step = step == .place ? .connect : .pick }.buttonStyle(.plainLink(Theme.secondary)).disabled(!model.connections.working.isEmpty)
                 }
                 Spacer()
-                if step != .place { Button("Skip") { go(on: false) }.buttonStyle(.plainLink(Theme.secondary)).disabled(!model.connections.working.isEmpty) }
+                if step == .pick { Button("Skip") { go(on: false) }.buttonStyle(.plainLink(Theme.secondary)).disabled(!model.connections.working.isEmpty) }
                 Button(next) { go(on: true) }.buttonStyle(.soft(.main)).keyboardShortcut(.defaultAction)
                     .disabled(step == .pick && picked.isEmpty || !model.connections.working.isEmpty)
             }
@@ -73,7 +73,7 @@ struct WelcomeView: View {
     private var title: String {
         switch step {
         case .pick: "Pick your first widgets"
-        case .connect: "Who should make new ones?"
+        case .connect: model.connections.found.isEmpty ? "Who should make new ones?" : "Your AI apps can make more"
         case .place: added == nil ? "Put widgets on your desktop" : "Put it on your desktop"
         }
     }
@@ -84,7 +84,7 @@ struct WelcomeView: View {
         case .connect:
             model.connections.found.isEmpty
                 ? "W1dget works with the AI apps you use, on your own account. The gallery works without one."
-                : "These are already on your Mac. Connect them, and you can ask for any widget in your own words."
+                : "W1dget adds itself to the apps on your Mac, so you can ask any of them for a widget. You can disconnect one here."
         case .place: "macOS lets only you do this part. It takes a few seconds."
         }
     }
@@ -92,7 +92,7 @@ struct WelcomeView: View {
     private var next: String {
         switch step {
         case .pick: picked.count > 1 ? "Add \(picked.count) widgets" : "Add widget"
-        case .connect: model.connections.unconnected.isEmpty ? (model.documents.isEmpty ? "Go to the gallery" : "Continue") : model.connections.unconnected.count == 1 ? "Connect \(model.connections.unconnected[0].name)" : "Connect all"
+        case .connect: model.documents.isEmpty ? "Go to the gallery" : "Continue"
         case .place: "Start using W1dget"
         }
     }
@@ -112,17 +112,8 @@ struct WelcomeView: View {
             }
             step = .connect
         case .connect:
-            let open = model.connections.unconnected
-            guard on, !open.isEmpty else {
-                // Without a widget there is nothing to put on the desktop yet.
-                if model.documents.isEmpty { finish(); model.place = .gallery } else { step = .place }
-                return
-            }
-            Task {
-                await model.connections.connect(open)
-                await model.maker.locateAgents()
-                // The page stays: what to do next in each app is on it.
-            }
+            // Without a widget there is nothing to put on the desktop yet.
+            if model.documents.isEmpty { finish(); model.place = .gallery } else { step = .place }
         case .place: finish()
         }
     }
@@ -141,10 +132,15 @@ struct WelcomeView: View {
 
     private var connect: some View {
         VStack(alignment: .leading, spacing: 16) {
-            AppsList()
+            AppsList(allowsDisconnecting: true)
             MoreApps()
         }
         .frame(maxWidth: 560)
+        .task {
+            await model.connections.look()
+            if model.settings.mcpEnabled { await model.connections.connectFound() }
+            await model.maker.locateAgents()
+        }
     }
 }
 
@@ -173,25 +169,34 @@ private struct PickTile: View {
     }
 }
 
-/// An app that came to this Mac after the welcome: offered once, quietly.
-struct AppSuggestion: View {
+/// Said once on the home page: which apps W1dget connected by itself, or one it couldn't.
+struct AppNews: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let connections = model.connections
-        if let app = connections.suggestion {
-            // Optional, so it stays a quiet line: it must not look like a step you have to take.
-            HStack(spacing: 8) {
-                AppIcon(app: app, size: 18)
-                Text("You can also ask for widgets from \(app.name).").foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-                if connections.working.contains(app.id) { ProgressView().controlSize(.small) } else {
-                    Button("Connect it") { Task { await connections.connect(app); await model.maker.locateAgents(); model.showsConnect = true } }.buttonStyle(.plainLink)
-                }
-                Spacer(minLength: 8)
-                Button { connections.decline(app) } label: { Image(systemName: "xmark").imageScale(.small).frame(width: 24, height: 24).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).foregroundStyle(Theme.secondary).help("Not now").accessibilityLabel("Not now")
-            }
-            .padding(.horizontal, 4)
+        let news = AgentApp.all.filter { connections.news.contains($0.id) }
+        if !news.isEmpty {
+            line(news, "\(news.count > 3 ? "\(news.count) of your AI apps" : news.map(\.name).formatted(.list(type: .and))) can now make widgets for you.", "See how") { model.showsConnect = true } close: { connections.seen() }
+        } else if let app = connections.suggestion {
+            line([app], "\(app.name) can make widgets for you too.", "Connect it") {
+                Task { await connections.connect(app); await model.maker.locateAgents(); model.showsConnect = true }
+            } close: { connections.decline(app) }
         }
+    }
+
+    /// Optional, so it stays a quiet line: it must not look like a step you have to take.
+    private func line(_ apps: [AgentApp], _ text: String, _ button: String, action: @escaping () -> Void, close: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) { ForEach(apps.prefix(4)) { AppIcon(app: $0, size: 22) } }
+            Text(text).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            if apps.contains(where: { model.connections.working.contains($0.id) }) { ProgressView().controlSize(.small) } else {
+                Button(button, action: action).buttonStyle(.plainLink)
+            }
+            Spacer(minLength: 8)
+            Button(action: close) { Image(systemName: "xmark").imageScale(.small).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                .buttonStyle(.plain).foregroundStyle(Theme.secondary).help("Dismiss").accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 4)
     }
 }

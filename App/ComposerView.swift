@@ -88,11 +88,13 @@ struct AgentMenu: View {
         if let agent = maker.agent {
             Menu {
                 ForEach(maker.agents) { choice in
-                    Toggle(choice.name, isOn: Binding(get: { choice == agent }, set: { _ in maker.preferred = choice }))
+                    Toggle(isOn: Binding(get: { choice == agent }, set: { _ in maker.preferred = choice })) {
+                        Label { Text(choice.name) } icon: { choice.app?.menuIcon }
+                    }
                 }
                 Divider()
-                Button("Connect another app…") { model.showsConnect = true }
-            } label: { MenuLabel(agent.name) }
+                Button("Your AI apps…") { model.showsConnect = true }
+            } label: { HStack(spacing: 6) { if let app = agent.app { AppIcon(app: app, size: 20) }; MenuLabel(agent.name) } }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .fixedSize()
             .help("The agent that makes the widget. It uses your own account.")

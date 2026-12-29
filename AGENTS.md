@@ -103,7 +103,13 @@ never on what the agent prints.
 
 `AgentApp.all` lists the apps W1dget finds and connects. It edits each app's settings file in place:
 never re-encode the file, never run the app or a login shell, and refuse what it can't
-parse. A new app needs its documented user-wide file and the tests in `AgentTests`.
+parse. A new app needs its documented user-wide file, the tests in `AgentTests` and a logo in
+`Assets.xcassets/Logos` named after its id (a flat SVG: CoreSVG draws gradients and filters as nothing).
+
+Apps connect by themselves (`Connections.connectFound`), but only when they are really installed and
+have no W1dget entry. An entry that is changed or switched off, and an app the user disconnected
+(`keptOutApps`), wait for a click. In a debug build, `-debugHome <folder>` stands in for the home
+folder, so a test never edits your own settings.
 
 Only Claude Code and Codex make widgets inside the app. Gemini, Grok, OpenCode and Copilot were tried
 with a mock model and could still reach other servers or the user's own instructions. Don't add a
