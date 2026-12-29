@@ -217,7 +217,7 @@ struct OptionsSection: View {
                     .id("\(variant?.id.uuidString ?? "") \(parameter.id)")
             }
             HStack {
-                Button("Add another one…") { newName = ""; naming = true }.buttonStyle(.plainLink)
+                Button("Make a second one…") { newName = ""; naming = true }.buttonStyle(.plainLink)
                     .help("The same widget with other options, to have both on your desktop")
                 Spacer()
                 if let variant { Button("Remove") { deleting = variant }.buttonStyle(.plainLink(Theme.danger)) }

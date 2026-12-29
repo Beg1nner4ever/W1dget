@@ -42,11 +42,12 @@ struct AppIcon: View {
         if let icon = app.icon {
             Image(nsImage: icon).resizable().frame(width: size, height: size).accessibilityHidden(true)
         } else {
-            // Command line tools have no icon of their own. A letter tells them apart.
-            Text(app.name.prefix(1))
-                .font(.system(size: size * 0.48, weight: .bold, design: .rounded)).foregroundStyle(Theme.accent)
+            // Command line tools have no icon of their own: their logo, on a tile the size of the others.
+            Image("Logos/\(app.id)").resizable().scaledToFit()
+                .frame(width: size * 0.6, height: size * 0.6)
                 .frame(width: size * 0.82, height: size * 0.82)
-                .background(Theme.selection, in: RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+                .background(.white, in: RoundedRectangle(cornerRadius: size * 0.19, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: size * 0.19, style: .continuous).strokeBorder(.black.opacity(0.12), lineWidth: 0.5) }
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
         }
@@ -82,7 +83,7 @@ private struct AppRow: View {
                     .foregroundStyle(Theme.accent)
                     .accessibilityLabel("\(app.name) is connected")
                 } else {
-                    Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(Theme.accent).accessibilityLabel("Connected")
                 }
             } else {
                 Button(state == .outdated ? "Repair" : outcome?.ok == false ? "Try again" : "Connect") { act { await $0.connect(app) } }
@@ -97,15 +98,53 @@ private struct AppRow: View {
     private func act(_ body: @escaping (Connections) async -> Void) { Task { await body(model.connections) } }
 
     private func line(_ state: AgentApp.State) -> String {
-        if state == .outdated { return "Its connection needs a repair." }
-        if let used = lastUsed { return used }
-        return app.maker == nil ? "Ask for widgets in its chats." : "Ask in its chats, or right here in W1dget."
+        switch state {
+        case .connected:
+            if model.connections.needsReopening(app) { return "Quit and reopen \(app.name) once to finish." }
+            return lastUsed ?? (app.maker == nil ? "Ready. Ask for a widget in a new chat." : "Ready. Ask in a new chat, or right here in W1dget.")
+        case .outdated: return "Its connection was changed or switched off."
+        case .found, .missing:
+            return "Not connected."
+        }
     }
 
     /// When it last talked to W1dget.
     private var lastUsed: String? {
         (model.service.status?.clients ?? [:]).filter { AgentName.friendly($0.key) == app.name }.values.max()
             .map { "Last used \($0.formatted(.relative(presentation: .named)))." }
+    }
+}
+
+extension AgentApp {
+    /// Menus show an image at its own size.
+    @MainActor var menuIcon: Image {
+        guard let image = (icon ?? NSImage(named: "Logos/\(id)"))?.copy() as? NSImage else { return Image(systemName: "sparkles") }
+        image.size = NSSize(width: 16, height: 16)
+        return Image(nsImage: image)
+    }
+}
+
+/// What to say to a connected app, for someone who has never done it.
+struct TryAsking: View {
+    static let example = "Make me a desktop widget with tomorrow's weather"
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Try it: paste this in a new chat").font(Theme.small).foregroundStyle(Theme.secondary)
+                Text("“\(Self.example)”").fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(copied ? "Copied" : "Copy") {
+                copyToPasteboard(Self.example)
+                copied = true
+                Task { try? await Task.sleep(for: .seconds(3)); copied = false }
+            }
+            .buttonStyle(.soft)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .background(Theme.selection.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -117,16 +156,20 @@ struct MoreApps: View {
     var body: some View {
         HStack(spacing: 18) {
             Menu {
-                ForEach(model.connections.missing) { app in Link(app.name, destination: app.website) }
-            } label: { MenuLabel("Get another app") }
+                Section("Get one that works with W1dget") {
+                    ForEach(model.connections.missing) { app in
+                        Link(destination: app.website) { Label { Text(app.name) } icon: { app.menuIcon } }
+                    }
+                }
+                Section("For any other app with connectors or MCP servers") {
+                    Button("Copy W1dget's address") {
+                        copyToPasteboard(model.endpoint)
+                        copied = true
+                        Task { try? await Task.sleep(for: .seconds(3)); copied = false }
+                    }
+                }
+            } label: { MenuLabel(copied ? "Address copied" : "Use another app") }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            Button(copied ? "Address copied" : "Copy address for an app that isn't listed") {
-                copyToPasteboard(model.endpoint)
-                copied = true
-                Task { try? await Task.sleep(for: .seconds(3)); copied = false }
-            }
-            .buttonStyle(.plainLink)
-            .help("Paste it where that app adds connectors, tools or MCP servers.")
             Spacer(minLength: 0)
         }
         .font(.system(size: 13, weight: .medium))
@@ -150,7 +193,7 @@ private struct MakersNeeded: View {
         }
         HStack(spacing: 10) {
             ForEach(AgentApp.all.filter { $0.maker != nil }) { app in
-                Link("Get \(app.name)", destination: app.website).buttonStyle(.soft)
+                Link(destination: app.website) { HStack(spacing: 7) { AppIcon(app: app, size: 20); Text("Get \(app.name)") } }.buttonStyle(.soft)
             }
         }
         if let other = others.first {
@@ -199,11 +242,13 @@ struct ConnectView: View {
                 Pocket(connections.unconnected.isEmpty && !connections.found.isEmpty ? .happy : .calm, width: 54)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Your AI apps").font(Theme.title)
-                    Text("Connect one, then ask it for a widget in your own words. It uses your own account with that app.")
+                    Text(connections.isAutomatic ? "W1dget connects the ones it finds by itself. Ask any of them for a widget, in your own words."
+                        : "Connect one, then ask it for a widget in your own words.")
                         .foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             ScrollView { AppsList(allowsDisconnecting: true).padding(1) }.frame(maxHeight: 380).fixedSize(horizontal: false, vertical: true)
+            if connections.found.contains(where: { connections.state($0) == .connected }) { TryAsking() }
             MoreApps()
           }
             HStack {
@@ -220,6 +265,7 @@ struct ConnectView: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.text)
         .font(Theme.body)
+        .onAppear { connections.seen() }
         .onDisappear { connections.forgetOutcomes(); Task { await model.maker.locateAgents() } }
     }
 }

@@ -37,6 +37,14 @@ enum InstallLocation {
         path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/")
     }
 
+    /// A copy that was built or unpacked somewhere. Other apps must not be pointed at it unasked.
+    static var isElsewhere: Bool {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "debugHome") != nil { return false }
+        #endif
+        return !["/Applications/", FileManager.default.homeDirectoryForCurrentUser.path + "/Applications/"].contains { Bundle.main.bundlePath.hasPrefix($0) }
+    }
+
     static func requireApplicationsFolder() {
         guard isTemporary(Bundle.main.bundlePath) else { return }
         NSApplication.shared.setActivationPolicy(.regular)

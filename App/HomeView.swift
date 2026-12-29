@@ -20,7 +20,7 @@ struct HomeView: View {
         GridPage {
                 if model.search.isEmpty {
                     ComposerView()
-                    AppSuggestion()
+                    AppNews()
                     ForEach(model.maker.jobs.filter { !$0.isChange }.reversed()) { JobRow(job: $0) }
                 }
                 if model.documents.isEmpty, !model.search.isEmpty {

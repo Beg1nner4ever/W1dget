@@ -54,6 +54,8 @@ final class AppModel {
     /// The page Settings opens on.
     var settingsPage = SettingsPage.general
     var search = ""
+    /// Set to put the cursor in the search field.
+    var wantsSearch = false
     /// Set to put the cursor in the composer.
     var wantsComposer = false
     /// A first request, waiting for the user to agree to use their agent for it.
@@ -110,18 +112,37 @@ final class AppModel {
         checkExtension()
         pictures.keep(only: Set(documents.map(\.id)))
         lookForApps()
+        Task {
+            // The service may still be starting.
+            for _ in 0..<20 where service.state != .running { try? await Task.sleep(for: .milliseconds(500)); service.refresh() }
+            refreshStale()
+        }
     }
 
     /// Notices AI apps that were installed or removed. Runs at launch and each time the window is used again.
     func lookForApps() {
-        Task { await connections.look(); await maker.locateAgents() }
+        Task {
+            await connections.look()
+            await maker.locateAgents()
+            // The welcome does this in front of the user first.
+            if !showsWelcome, settings.mcpEnabled { await connections.connectFound() }
+        }
+    }
+
+    /// Widgets that aren't on the desktop have nobody asking for their web data, so the window does.
+    func refreshStale() {
+        guard service.state == .running else { return }
+        for instance in documents.flatMap(\.instances) where fetching[instance.id] == nil && !instance.spec.dataSources.isEmpty {
+            guard approvals.pending(in: instance.spec).isEmpty else { continue }
+            let age = Date().timeIntervalSince(savedContext(instance).fetchedAt)
+            if age > Double(instance.spec.effectiveRefreshMinutes * 60) { fetch(instance.id) }
+        }
     }
 
     func endWelcome() {
         UserDefaults.standard.set(true, forKey: WelcomeView.key)
         connections.forgetOutcomes()
-        // Whatever was left unconnected there was a choice, not something to ask about again.
-        connections.unconnected.forEach(connections.decline)
+        connections.seen()
         showsWelcome = false
         place = .widgets
     }

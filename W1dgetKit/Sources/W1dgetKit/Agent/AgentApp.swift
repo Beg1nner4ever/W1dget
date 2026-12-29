@@ -94,6 +94,12 @@ public struct AgentApp: Identifiable, Sendable {
         return roots.flatMap { root in applications.map { root.appendingPathComponent($0 + ".app") } }
     }
 
+    /// Whether the app itself is here, not only settings left by it.
+    public func isInstalled(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                            path: String? = ProcessInfo.processInfo.environment["PATH"]) -> Bool {
+        tool(home: home, path: path) != nil || apps(home: home).contains { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
     public func state(endpoint: String, bridge: String, home: URL = FileManager.default.homeDirectoryForCurrentUser,
                       path: String? = ProcessInfo.processInfo.environment["PATH"]) -> State {
         let url = settings(home: home)
@@ -112,9 +118,7 @@ public struct AgentApp: Identifiable, Sendable {
                 }
             } catch { return .found }
         }
-        if tool(home: home, path: path) != nil || apps(home: home).contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-            return .found
-        }
+        if isInstalled(home: home, path: path) { return .found }
         // Some GUI apps create their own settings directory before the MCP file.
         if !["claude", "gemini", "antigravity", "windsurf"].contains(id),
            FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) { return .found }

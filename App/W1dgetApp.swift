@@ -62,6 +62,9 @@ struct W1dgetCommands: Commands {
             Link("W1dget Website", destination: URL(string: "https://beg1nner.com/apps/w1dget")!)
             Link("Report a Problem", destination: URL(string: "https://github.com/Beg1nner4ever/W1dget/issues")!)
         }
+        CommandGroup(after: .textEditing) {
+            Button("Search") { if model.selection != nil { model.place = .widgets }; model.wantsSearch = true }.keyboardShortcut("f")
+        }
         CommandGroup(before: .sidebar) {
             Button("My Widgets") { model.place = .widgets }.keyboardShortcut("1")
             Button("Gallery") { model.place = .gallery }.keyboardShortcut("2")
@@ -120,7 +123,6 @@ struct RootView: View {
                 case .widgets, .gallery:
                     Group { if model.place == .gallery { GalleryView() } else { HomeView() } }
                         .navigationTitle(model.place == .gallery ? "Gallery" : "My widgets")
-                        .searchable(text: $model.search, prompt: model.place == .gallery ? "Search the gallery" : "Search widgets")
                         .toolbar { OverviewToolbar() }
                         .modifier(NoTitle())
                 case .widget:
@@ -150,6 +152,7 @@ struct RootView: View {
             model.service.refresh()
             model.checkExtension()
             model.lookForApps()
+            model.refreshStale()
         }
         .modifier(Dialogs(newName: $newName))
     }
@@ -199,9 +202,46 @@ struct OverviewToolbar: ToolbarContent {
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
+        // Ours instead of `searchable`: that one always takes the corner, and pushes the gear next to the tabs.
+        ToolbarItem(placement: .primaryAction) {
+            SearchField(text: $model.search, prompt: model.place == .gallery ? "Search the gallery" : "Search widgets", wantsFocus: $model.wantsSearch)
+                .frame(width: 190)
+        }
+        if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
         ToolbarItem(placement: .primaryAction) {
             SettingsLink { Label("Settings", systemImage: "gearshape") }.help("Settings (⌘,)")
         }
+    }
+}
+
+private struct SearchField: NSViewRepresentable {
+    @Binding var text: String
+    let prompt: String
+    @Binding var wantsFocus: Bool
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.delegate = context.coordinator
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(prompt)
+        if wantsFocus {
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field); wantsFocus = false }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        func controlTextDidChange(_ note: Notification) { if let field = note.object as? NSSearchField { text.wrappedValue = field.stringValue } }
     }
 }
 

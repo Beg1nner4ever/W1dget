@@ -107,7 +107,10 @@ Pyć (MIT). Its spec format, renderer and MCP tools come from there. W1dget adds
 service, making widgets inside the app, a scheduler that sleeps until something is due, an original
 gallery and a new app.
 
-Updates use [Sparkle](https://sparkle-project.org) (MIT).
+Updates use [Sparkle](https://sparkle-project.org) (MIT). The logos of other apps come from
+[Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, LobeHub), [Devicon](https://devicon.dev) (MIT,
+konpa) and [Simple Icons](https://simpleicons.org) (CC0). They are trademarks of their owners and only
+show which app is meant.
 
 ## License
 
