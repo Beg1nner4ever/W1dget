@@ -154,7 +154,7 @@ private struct PickTile: View {
     var body: some View {
         WidgetTile(shown: shown, spec: item.spec, family: item.size, status: isPicked ? "Picked" : "", action: toggle) { Text(item.spec.name) }
             .overlay(alignment: .top) {
-                RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(Theme.accent, lineWidth: 3)
+                RoundedRectangle(cornerRadius: WidgetFamilyKind.cornerRadius + 4, style: .continuous).strokeBorder(Theme.accent, lineWidth: 3)
                     .frame(width: item.size.previewSize.width + 8, height: item.size.previewSize.height + 8).offset(y: -4)
                     .overlay(alignment: .topTrailing) {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 24)).symbolRenderingMode(.palette)

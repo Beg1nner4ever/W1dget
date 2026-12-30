@@ -8,14 +8,33 @@ public enum WidgetFamilyKind: String, Codable, CaseIterable, Sendable, Identifia
 
     public var id: String { rawValue }
 
-    /// Approximate on-screen point sizes on macOS, used for previews and PNG renders.
+    /// The size macOS gives a widget on the desktop: cells of 180 points with a gap of 16.
     public var previewSize: CGSize {
         switch self {
-        case .small: CGSize(width: 170, height: 170)
-        case .medium: CGSize(width: 364, height: 170)
-        case .large: CGSize(width: 364, height: 382)
-        case .extraLarge: CGSize(width: 760, height: 382)
+        case .small: CGSize(width: 164, height: 164)
+        case .medium: CGSize(width: 344, height: 164)
+        case .large: CGSize(width: 344, height: 344)
+        case .extraLarge: CGSize(width: 704, height: 344)
         }
+    }
+
+    /// Space between a widget's edge and its content, on the desktop and in every picture of it.
+    public static let margin: CGFloat = 16
+    /// The corners macOS gives desktop widgets.
+    public static let cornerRadius: CGFloat = 28
+
+    /// The points a layout is designed in. `FittedContent` scales them to the room inside the margin,
+    /// which is a little smaller. Never less than widgets were designed for before 0.4.4, so those still fit.
+    public var designArea: CGSize {
+        let least = switch self {
+        case .small: CGSize(width: 138, height: 138)
+        case .medium: CGSize(width: 332, height: 138)
+        case .large: CGSize(width: 332, height: 350)
+        case .extraLarge: CGSize(width: 728, height: 350)
+        }
+        let room = CGSize(width: previewSize.width - 2 * Self.margin, height: previewSize.height - 2 * Self.margin)
+        let scale = min(room.width / least.width, room.height / least.height)
+        return CGSize(width: (room.width / scale).rounded(.down), height: (room.height / scale).rounded(.down))
     }
 
     public var displayName: String {

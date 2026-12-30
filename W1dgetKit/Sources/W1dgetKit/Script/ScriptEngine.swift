@@ -64,10 +64,10 @@ public enum ScriptEngine {
         var problems: [String] = []
         for family in spec.scriptFamilies {
             exception = nil
-            let size = family.previewSize
+            let size = family.designArea
             let arg: [String: Any] = [
                 "family": family.rawValue,
-                "size": ["width": size.width - 32, "height": size.height - 32],
+                "size": ["width": size.width, "height": size.height],
                 "now": now.timeIntervalSince1970 * 1000,
             ]
             js.setObject(arg, forKeyedSubscript: "__arg" as NSString)

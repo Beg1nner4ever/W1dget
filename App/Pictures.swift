@@ -108,7 +108,7 @@ struct PictureView: View {
             } else if let image = shown?.image {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high)
             } else {
-                RoundedRectangle(cornerRadius: 24 * scale, style: .continuous).fill(Theme.text.opacity(0.05))
+                RoundedRectangle(cornerRadius: WidgetFamilyKind.cornerRadius * scale, style: .continuous).fill(Theme.text.opacity(0.05))
             }
         }
         .frame(width: size.width, height: size.height)

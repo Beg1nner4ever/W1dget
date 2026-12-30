@@ -63,6 +63,11 @@ App, service and extension talk only through files in the App Group folder.
 - Builds go to `*.noindex` folders, or Spotlight and macOS find a second W1dget. Unregister any copy
   you run elsewhere with `lsregister -u`.
 - `W1DGET_PARAM_*` is the variable name for parameters; `WF_PARAM_*` stays for imported widgets.
+- Widget sizes in `WidgetFamilyKind` are macOS's own (chronod's timeline file names hold them). Layouts are
+  designed in `designArea` and always drawn through `FittedContent`, on the desktop and in the app: never
+  pad or size one elsewhere.
+- With another app in front, macOS draws desktop widgets in one color. `isFlattened` makes fills behind
+  text faint. To see it, capture the widget's window (Notification Center) with `screencapture -l`.
 
 ## Releasing
 

@@ -159,7 +159,7 @@ import Testing
         let dark = try #require(result.images["small-dark"])
         #expect(light != dark)
         let bitmap = try #require(NSBitmapImageRep(data: light))
-        #expect(bitmap.pixelsWide == 291 && bitmap.pixelsHigh == 291)
+        #expect(bitmap.pixelsWide == 282 && bitmap.pixelsHigh == 282)
     }
 
     @Test func adviceDoesNotHideProblems() {
