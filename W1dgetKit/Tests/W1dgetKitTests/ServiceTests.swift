@@ -368,6 +368,37 @@ private final class BundleMarker {}
         #expect(AgentEvent.parse(#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Sample (id: D1C6640E-C2E1-40C2-8775-5E9C3F475CA0)"}]}]}}"#).isEmpty)
     }
 
+    @Test func saysWhatItCouldNotReach() {
+        #expect(AgentEvent.needs(in: "CAN'T REACH: d4sh, \"l3dger\"") == ["d4sh", "l3dger"])
+        #expect(AgentEvent.needs(in: "Nothing was saved.\n**CAN\u{2019}T REACH:** my bank.") == ["my bank"])
+        #expect(AgentEvent.needs(in: "CAN'T REACH:") == [])
+        #expect(AgentEvent.needs(in: "Shows places you can't reach: Mars and Venus.") == nil)
+        #expect(LocalAgent.prompt(request: "x", changing: nil).contains("CAN'T REACH: name, name"))
+    }
+
+    /// The request goes through a shell, so nothing in it may run.
+    @Test func handsARequestToTerminalUnchanged() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let request = "it's $(touch ran) `touch ran` \"q\" \\ '; touch ran; '\nsecond line"
+        let prompt = LocalAgent.handover(request: request, changing: nil, needs: ["d4sh"])
+        #expect(prompt.contains(request) && prompt.contains("d4sh"))
+        let script = folder.appendingPathComponent("it's.command")
+        try LocalAgent.terminalScript(tool: URL(fileURLWithPath: "/bin/echo"), prompt: prompt).write(to: script, atomically: true, encoding: .utf8)
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-f", script.path]
+        process.environment = ["HOME": folder.path, "TERM": "dumb", "PATH": "/usr/bin:/bin"]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        #expect(text.hasSuffix(prompt + "\n"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
     @Test func givesAgentsOnlyWidgetTools() throws {
         let claude = LocalAgent.claude.arguments(endpoint: "http://127.0.0.1:1/mcp")
         #expect(claude[try #require(claude.firstIndex(of: "--tools")) + 1] == "")

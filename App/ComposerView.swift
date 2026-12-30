@@ -150,6 +150,13 @@ struct JobRow: View {
                 if !job.isChange, let widget = job.widget {
                     Button("Open widget") { model.selection = widget; model.maker.dismiss(job.id) }.buttonStyle(.soft(.main))
                 }
+            case .needsAccess:
+                Button("Dismiss") { model.maker.dismiss(job.id) }.buttonStyle(.plainLink(Theme.secondary))
+                Button("Copy request") { copyToPasteboard(job.handover) }.buttonStyle(.soft)
+                    .help("Paste it in any AI app that is connected to W1dget.")
+                if model.maker.installed?[job.agent] != nil {
+                    Button("Continue in \(job.agent.name)") { model.continueInTerminal(job) }.buttonStyle(.soft(.main))
+                }
             case .stopped, .failed:
                 Button("Dismiss") { model.maker.dismiss(job.id) }.buttonStyle(.plainLink(Theme.secondary))
                 Button("Copy request") { copyToPasteboard(job.request) }.buttonStyle(.soft)
@@ -167,6 +174,7 @@ struct JobRow: View {
         case .stopping: "Stopping…"
         case .stopped: "Stopped"
         case .failed: "That didn't work"
+        case .needsAccess(let names): "W1dget can't reach \(names.isEmpty ? "that data" : names.formatted(.list(type: .or)))"
         }
     }
 
@@ -175,7 +183,9 @@ struct JobRow: View {
         case .working, .stopping: "“\(job.request)”"
         case .stopped: "“\(job.request)”" + leftBehind
         case .done: job.reply.isEmpty ? "“\(job.request)”" : job.reply
-        case .failed(let why): why + leftBehind
+        case .failed(let why): (job.isKept ? "“\(job.request)” " : "") + why + leftBehind
+        case .needsAccess:
+            "“\(job.request)”\nHere, \(job.agent.name) sees only W1dget, so nothing was \(job.isChange ? "changed" : "made"). In Terminal it can use your own connections and permissions to find the data."
         }
     }
 
