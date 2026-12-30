@@ -205,12 +205,26 @@ final class AppModel {
     private func ended(_ job: WidgetMaker.Job) -> JobUndo? {
         // Stopping leaves everything as it was, and so does a change that failed halfway. A new
         // widget that was nearly there when its agent gave up is worth keeping.
-        let undo = job.state == .stopped || (job.state != .done && job.isChange) ? putBack(job, note: "Undid an unfinished change") : nil
+        var needsAccess = false
+        if case .needsAccess = job.state { needsAccess = true }
+        let undo = job.state == .stopped || needsAccess || (job.state != .done && job.isChange) ? putBack(job, note: "Undid an unfinished change") : nil
         reload()
-        guard job.state == .done, !NSApp.isActive else { return undo }
+        guard !NSApp.isActive else { return undo }
+        if case .needsAccess(let names) = job.state {
+            WidgetNotifier.post(title: "W1dget can't reach \(names.isEmpty ? "that data" : names.formatted(.list(type: .or)))",
+                                body: "Open W1dget to continue in \(job.agent.name) with your own connections.")
+        }
+        guard job.state == .done else { return undo }
         let name = documents.first { $0.id == job.widget }?.spec.name ?? "Your widget"
         WidgetNotifier.post(title: job.isChange ? "\(name) is updated" : "\(name) is ready", body: job.reply)
         return undo
+    }
+
+    func continueInTerminal(_ job: WidgetMaker.Job) {
+        do {
+            try maker.continueInTerminal(job)
+            maker.dismiss(job.id)
+        } catch { errorMessage = "\(job.agent.name) couldn't be opened. Copy the request and paste it there instead." }
     }
 
     func undo(_ job: WidgetMaker.Job) {

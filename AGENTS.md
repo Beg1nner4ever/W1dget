@@ -99,6 +99,13 @@ keeps each run to its one widget; the server enforces it. What a run saved is in
 `JobRecord`, written by the service under a lock; stopping, undoing and the job row rely on that and
 never on what the agent prints.
 
+A run can't see the user's other apps. When a request needs one, the agent must save nothing and end with
+`CAN'T REACH: names` (`LocalAgent.needsMarker`); anything it saved anyway is put back. The app then offers the
+same request to the user's own agent in Terminal, with their connections and permissions. Never give the
+unattended run those connections instead. After changing the prompt, check with both agents that a private
+source stops, and that weather and battery requests still make a widget. Requests that failed are kept in the
+app's settings until dismissed; never write their text to the log.
+
 ## Connecting apps
 
 `AgentApp.all` lists the apps W1dget finds and connects. It edits each app's settings file in place:

@@ -12,7 +12,10 @@ private let log = Logger(subsystem: "W1dget", category: "maker")
 @Observable
 final class WidgetMaker {
     struct Job: Identifiable {
-        enum State: Equatable { case working, stopping, stopped, done, failed(String) }
+        enum State: Equatable { case working, stopping, stopped, done, failed(String)
+            /// It needs something only the user's own agent can get at: the names, as the user wrote them.
+            case needsAccess([String])
+        }
 
         let id = UUID()
         let agent: LocalAgent
@@ -29,6 +32,8 @@ final class WidgetMaker {
         /// Agents go back to drawing after a look; the bar only moves forward.
         private(set) var furthest = 0
         var state = State.working
+        /// From an earlier launch, kept because it didn't work out.
+        var isKept = false
         /// The agent's closing words.
         var reply = ""
         /// What it printed last, for developer mode.
@@ -87,6 +92,7 @@ final class WidgetMaker {
     init(store: SpecStore) {
         self.store = store
         store.forgetAllJobs()
+        jobs = KeptRequest.load().map(\.job)
         preferred = UserDefaults.standard.string(forKey: "preferredAgent").flatMap(LocalAgent.init) ?? .claude
     }
 
@@ -131,6 +137,7 @@ final class WidgetMaker {
         guard runs[id] == nil else { return }
         jobs.removeAll { $0.id == id }
         store.forgetJob(id)
+        KeptRequest.save(jobs)
     }
 
     /// Before the app quits: ends every run and says which ones they were.
@@ -222,15 +229,36 @@ final class WidgetMaker {
         case .working:
             if let failure {
                 jobs[index].state = .failed(failure.isEmpty ? "\(job.agent.name) stopped before it was finished." : failure)
+            } else if let needs = AgentEvent.needs(in: job.reply) {
+                jobs[index].state = .needsAccess(needs)
             } else if !job.hasSaved {
                 jobs[index].state = .failed(job.reply.isEmpty ? "\(job.agent.name) finished without changing anything." : job.reply)
             } else {
                 jobs[index].state = .done
             }
-        case .stopped, .done, .failed: break
+        case .stopped, .done, .failed, .needsAccess: break
         }
         let undo = onEnd(jobs[index])
         if let index = jobs.firstIndex(where: { $0.id == id }) { jobs[index].undo = undo }
+        // Never what was asked or answered: those can be private.
+        let ending = switch jobs.first(where: { $0.id == id })?.state {
+        case .done?: "done"
+        case .stopped?: "stopped"
+        case .needsAccess?: "needs access"
+        default: "failed"
+        }
+        log.notice("a request ended: \(ending, privacy: .public)")
+        KeptRequest.save(jobs)
+    }
+
+    /// Opens the user's own agent in Terminal with the request. It has their connections there, and
+    /// it asks them whatever it normally asks.
+    func continueInTerminal(_ job: Job) throws {
+        guard let tool = installed?[job.agent] else { throw CocoaError(.fileNoSuchFile) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("w1dget-\(job.id.uuidString).command")
+        let script = LocalAgent.terminalScript(tool: tool, prompt: job.handover)
+        guard FileManager.default.createFile(atPath: file.path, contents: Data(script.utf8), attributes: [.posixPermissions: 0o700]),
+              NSWorkspace.shared.open(file) else { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// The few failures people can fix themselves, in words that say how.
@@ -243,5 +271,43 @@ final class WidgetMaker {
             return "Your \(agent.name) plan has reached its limit for now. Try again later, or use another agent."
         }
         return "\(agent.name) ran into a problem. Try again in a moment."
+    }
+}
+
+extension WidgetMaker.Job {
+    /// The request in words any connected agent understands.
+    var handover: String {
+        let needs = if case .needsAccess(let names) = state { names } else { [String]() }
+        return LocalAgent.handover(request: request, changing: isChange ? widget : nil, needs: needs)
+    }
+}
+
+/// A request that didn't work out and the reason, kept until the user dismisses it.
+private struct KeptRequest: Codable {
+    let agent: LocalAgent, request: String, widget: UUID?, isChange: Bool
+    let reason: String?, needs: [String]?
+    private static let key = "unfinishedRequests"
+
+    var job: WidgetMaker.Job {
+        var job = WidgetMaker.Job(agent: agent, request: request, widget: widget, isChange: isChange)
+        job.state = needs.map { .needsAccess($0) } ?? .failed(reason ?? "")
+        job.isKept = true
+        return job
+    }
+
+    static func load() -> [KeptRequest] {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([KeptRequest].self, from: $0) } ?? []
+    }
+
+    static func save(_ jobs: [WidgetMaker.Job]) {
+        let kept = jobs.compactMap { job -> KeptRequest? in
+            let widget = job.isChange ? job.widget : nil
+            return switch job.state {
+            case .failed(let why): KeptRequest(agent: job.agent, request: job.request, widget: widget, isChange: job.isChange, reason: why, needs: nil)
+            case .needsAccess(let names): KeptRequest(agent: job.agent, request: job.request, widget: widget, isChange: job.isChange, reason: nil, needs: names)
+            default: nil
+            }
+        }
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(kept.suffix(5))), forKey: key)
     }
 }

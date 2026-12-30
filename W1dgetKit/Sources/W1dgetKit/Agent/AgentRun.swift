@@ -42,6 +42,29 @@ public enum LocalAgent: String, Codable, CaseIterable, Sendable, Identifiable {
         AgentApp.all.first { $0.id == id }?.tool(home: URL(fileURLWithPath: home, isDirectory: true), path: path)
     }
 
+    /// How a run says that it can't get at the data. `AgentEvent.needs` reads it.
+    static let needsMarker = "CAN'T REACH:"
+
+    /// The same request for an agent the user runs themselves, with their own connections and permissions.
+    public static func handover(request: String, changing id: UUID?, needs: [String]) -> String {
+        """
+        Use the w1dget tools to \(id.map { "change my desktop widget with id \($0.uuidString)" } ?? "make me a desktop widget"). My request:
+
+        \(request)
+
+        \(needs.isEmpty ? "" : "W1dget couldn't reach this by itself: \(needs.joined(separator: ", ")). ")\
+        Find the data on this Mac or through your other connections, and only read it. The widget loads its data by \
+        itself later, without you, so give it a source that works on its own, such as a web address or a read-only \
+        command. I approve commands in W1dget. If you can't find the data, ask me and don't make up numbers.
+        """
+    }
+
+    /// A script for Terminal that opens this agent with a prompt. It removes itself first.
+    public static func terminalScript(tool: URL, prompt: String) -> String {
+        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        return "#!/bin/zsh -l\nrm -f -- \"$0\"\ncd ~\nclear\nexec \(quoted(tool.path)) \(quoted(prompt))\n"
+    }
+
     public static func prompt(request: String, changing id: UUID?) -> String {
         let task = if let id {
             "Change the existing widget with id \(id.uuidString): read it with get_widget, then save it with update_widget. Keep everything the request doesn't mention."
@@ -55,8 +78,15 @@ public enum LocalAgent: String, Codable, CaseIterable, Sendable, Identifiable {
         at the result with preview_widget. Somebody is waiting: design it well the first time, save it, and do at \
         most two rounds of polish. Give what the person may want to change (a city, a goal) friendly `parameters`.
 
-        Nobody can answer questions: when something is missing, choose a sensible default. If the request can't be \
+        Nobody can answer questions: when a detail is missing, choose a sensible default. If the request can't be \
         a widget at all, make nothing and say why.
+
+        You can't see the person's other apps, files, accounts or connections. When the widget needs data from one \
+        of those, or from a name you don't recognize, and neither a public address, a key from list_secrets nor a \
+        standard macOS command gives you exactly that data, stop before saving anything. Never save a stand-in: no \
+        form to fill in by hand, no other source, no sample numbers. Your last message is then only this line, with \
+        the names as the person wrote them:
+        \(needsMarker) name, name
 
         Finish with one or two short sentences to the person: what the widget shows and anything they have to do. \
         They don't write code, so leave out ids, tools, specs and file names. Don't explain how to put it on the \
@@ -115,6 +145,15 @@ public enum AgentEvent: Hashable, Sendable {
             return [.failed(object["message"] as? String ?? "The agent stopped early.")]
         default: return []
         }
+    }
+
+    /// What a run couldn't reach, from its closing words; nil when it didn't say so.
+    public static func needs(in reply: String) -> [String]? {
+        let plain = reply.replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(of: "*", with: "")
+        guard let line = plain.split(separator: "\n").first(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(LocalAgent.needsMarker) }),
+              let start = line.range(of: LocalAgent.needsMarker)?.upperBound else { return nil }
+        let names = line[start...].split(separator: ",").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " .\"'`")) }
+        return names.filter { !$0.isEmpty }.prefix(4).map { String($0.prefix(40)) }
     }
 
     private static func blocks(_ object: [String: Any]) -> [[String: Any]] {
