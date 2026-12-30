@@ -19,8 +19,8 @@ public enum DesignGuide {
         shape that means something (a tide line for water, a torn calendar for time). Skip the \
         name as a heading, dashboard cards and filler. Use one accent and a shared edge.
 
-        Content AFTER 16 pt insets: small 138×138 (one answer), medium 332×138 (answer beside \
-        evidence or controls), large 332×350 (add detail), extraLarge 728×350. Design small and \
+        Content area (scaled to fit inside 16 pt margins): small 138×138 (one answer), medium 332×140 (answer beside \
+        evidence or controls), large 350×350 (add detail), extraLarge 754×350. Design small and \
         medium separately. Budget 1.2 × fontSize per line + gaps + padding. Try a 36–46 pt hero, \
         14–17 body, 11–13 captions. Use lineLimit={1} minScale={0.7} for a number. Keep button \
         children ≥28×28 and label icon buttons. System background + primary adapts. For custom \
@@ -73,14 +73,14 @@ public enum DesignGuide {
         Rain approaches across six bars. A flower opens as a habit grows. A headline owns two \
         lines while its source whispers below. If a number doesn't change a decision, cut it.
 
-        Fit in points (width × height after insets). Use at most three type roles per size.
+        Fit in points (width × height of the content area). Use at most three type roles per size.
         • Small 138×138: one 34–44 bold answer or a 72–90 illustration, 15–17 context, 11–13 \
         caption. A 40 pt value (~48 high), 16 pt line (~20), 32 pt control and two 8 pt gaps \
         use 116 pt. Spend the spare 22 on breathing room. Let a headline take 3 lines at 20.
-        • Medium 332×138: keep the vertical budget. Try 120 pt for a 40–50 pt answer and \
+        • Medium 332×140: keep the vertical budget. Try 120 pt for a 40–50 pt answer and \
         15–18 pt context, 16 gap, 196 for a chart with 12 pt endpoints. Or lead with a bold \
         picture on the left and align two lines and a control on the right.
-        • Large 332×350: 44–56 hero or 22–26 headline, 15–18 rows, 12–14 metadata. A 120 pt \
+        • Large 350×350: 44–56 hero or 22–26 headline, 15–18 rows, 12–14 metadata. A 120 pt \
         overview + 14 gap + five 36 pt rows with four 8 pt gaps = 346. Add history, comparisons \
         or linked detail. Extra large can pair two related views. Keep reading order obvious.
         • Use 3–6 pt inside a group, 10–16 between groups. Align baselines visually. A spacer \

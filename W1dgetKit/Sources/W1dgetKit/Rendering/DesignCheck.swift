@@ -129,7 +129,7 @@ private final class DesignCheck {
         guard label.width == nil || label.height == nil, !seen.contains("target"),
               [.text, .symbol].contains(label.kind) || (label.id == node.id && node.children.isEmpty) else { return false }
         let size = LayoutCheck.idealSize(of: label.id, nodes: layout.nodes,
-                                        width: layout.family.previewSize.width - 32, context: engine.context)
+                                        width: layout.family.designArea.width, context: engine.context)
         return (!label.fillWidth && size.width < 28) || (!label.fillHeight && size.height < 28)
     }
 }

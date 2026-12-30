@@ -21,6 +21,31 @@ public struct SpecContentView: View {
     }
 }
 
+/// A layout at its place in a widget: designed in `designArea`, scaled to the room inside the margin.
+/// The desktop and the app both draw through this, so they can't differ.
+public struct FittedContent: View {
+    let layout: Layout
+    let family: WidgetFamilyKind
+    let context: DataContext
+
+    public init(layout: Layout, family: WidgetFamilyKind, context: DataContext) {
+        self.layout = layout
+        self.family = family
+        self.context = context
+    }
+
+    public var body: some View {
+        let area = family.designArea
+        GeometryReader { room in
+            SpecContentView(layout: layout, context: context)
+                .frame(width: area.width, height: area.height)
+                .scaleEffect(min(room.size.width / area.width, room.size.height / area.height))
+                .frame(width: room.size.width, height: room.size.height)
+        }
+        .padding(WidgetFamilyKind.margin)
+    }
+}
+
 /// The widget background described by a spec.
 public struct SpecBackgroundView: View {
     let background: Background
@@ -93,7 +118,8 @@ public struct SpecPreview: View {
     public var body: some View {
         Group {
             if let layout = spec.layout(for: family) {
-                SpecContentView(layout: layout, context: context).padding(16)
+                FittedContent(layout: layout, family: family, context: context)
+                    .environment(\.isFlattened, !showsBackground)
             } else {
                 Text("No layout for \(family.displayName)").foregroundStyle(.secondary)
             }
@@ -106,7 +132,7 @@ public struct SpecPreview: View {
                 Rectangle().fill(.ultraThinMaterial)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: WidgetFamilyKind.cornerRadius, style: .continuous))
         .widgetAppearance(spec.appearance)
     }
 }
@@ -115,6 +141,9 @@ extension EnvironmentValues {
     /// True while `PNGRenderer` rasterizes a spec. `ImageRenderer` can't draw AppKit-backed
     /// controls such as `Link` (it paints a yellow placeholder), so nodes draw plain content instead.
     @Entry var isRasterizing = false
+    /// True while macOS draws the desktop widgets in one color, which it does when another app is in
+    /// front. Every fill then has the same shade as the text on it, so fills behind text turn faint.
+    @Entry public var isFlattened = false
 }
 
 struct NodeView: View {
@@ -123,6 +152,7 @@ struct NodeView: View {
     let engine: TemplateEngine
     let depth: Int
     @Environment(\.isRasterizing) private var isRasterizing
+    @Environment(\.isFlattened) private var isFlattened
     @Environment(\.specActionButton) private var actionButton
     @Environment(\.specLinkButton) private var linkButton
     @Environment(\.colorScheme) private var colorScheme
@@ -160,6 +190,14 @@ struct NodeView: View {
         ForEach(Array(node.children.enumerated()), id: \.offset) { _, cid in child(cid) }
     }
 
+    private static let faint = 0.25
+
+    /// Whether the subtree at `id` shows something to read.
+    private func hasText(_ id: String, depth: Int = 0) -> Bool {
+        guard depth < 32, let node = nodes[id] else { return false }
+        return [.text, .date, .symbol].contains(node.kind) || node.children.contains { hasText($0, depth: depth + 1) }
+    }
+
     /// Resolves a color template, preferring the dark twin when the widget renders in dark mode.
     private func color(_ template: String?, _ dark: String? = nil) -> Color? {
         ColorParser.color(engine.render(colorScheme == .dark ? dark ?? template : template))
@@ -174,7 +212,12 @@ struct NodeView: View {
         case .hstack:
             HStack(alignment: .center, spacing: spacing) { children(node) }
         case .zstack:
-            ZStack(alignment: node.alignment?.zAlignment ?? .center) { children(node) }
+            ZStack(alignment: node.alignment?.zAlignment ?? .center) {
+                let lastText = isFlattened ? node.children.lastIndex(where: { hasText($0) }) : nil
+                ForEach(Array(node.children.enumerated()), id: \.offset) { index, cid in
+                    child(cid).opacity(index < lastText ?? 0 && LayoutCheck.isDecoration(cid, byID: nodes) ? Self.faint : 1)
+                }
+            }
         case .spacer:
             Spacer(minLength: spacing ?? 0)
         case .divider:
@@ -310,7 +353,7 @@ struct NodeView: View {
         let border = isShape ? nil : color(node.stroke, node.strokeDark)
         Group {
             if let background {
-                sized.background(background, in: outline)
+                sized.background(background.opacity(isFlattened && hasText(node.id) ? Self.faint : 1), in: outline)
             } else if radius > 0, !isShape {
                 sized.clipShape(outline)
             } else {

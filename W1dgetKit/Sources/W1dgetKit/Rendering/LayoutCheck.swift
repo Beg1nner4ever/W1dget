@@ -8,7 +8,7 @@ import SwiftUI
 /// This measures each layout's natural (ideal) size at its real width and reports the gaps.
 ///
 /// Two checks:
-/// - The root content must fit the widget's content area (the size minus the outer padding).
+/// - The root content must fit the widget's content area (`designArea`).
 /// - A container with a fixed `height` must fit its content.
 ///
 /// Fixed-size decoration in a `zstack` (shapes, paths, images, or stacks of only those) is left
@@ -18,8 +18,6 @@ import SwiftUI
 /// Charts without a fixed height stretch or shrink to the space left, so they're measured at
 /// `flexibleChartHeight` rather than their (large) ideal height.
 public enum LayoutCheck {
-    /// Outer padding the widget adds on each side.
-    static let padding: CGFloat = 16
     /// Measurement noise (fractional text heights) is not overflow.
     static let tolerance: CGFloat = 1
     /// Height a chart without a fixed height counts for: the least that still reads as a chart.
@@ -31,9 +29,7 @@ public enum LayoutCheck {
     public static func overflows(in spec: WidgetSpec, context: DataContext) -> [String] {
         spec.supportedFamilies.flatMap { family -> [String] in
             guard let layout = spec.layout(for: family), layout.family == family else { return [] }
-            let size = family.previewSize
-            let available = CGSize(width: size.width - 2 * padding, height: size.height - 2 * padding)
-            return overflows(in: layout, available: available, context: context)
+            return overflows(in: layout, available: family.designArea, context: context)
         }
     }
 

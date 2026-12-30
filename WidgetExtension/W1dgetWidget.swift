@@ -310,17 +310,19 @@ private extension WidgetFamilyKind {
 struct SpecWidgetView: View {
     let entry: SpecEntry
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     private var kind: WidgetFamilyKind { .init(family) }
 
     var body: some View {
         if entry.isGalleryPreview {
-            GalleryPreview(family: kind)
+            GalleryPreview(family: kind).padding(WidgetFamilyKind.margin)
                 .containerBackground(for: .widget) { GalleryPreview.background }
         } else if entry.isPlaceholder {
             Pocket(width: 44).opacity(0.5).unredacted().containerBackground(.fill.tertiary, for: .widget)
         } else if let doc = entry.document, let layout = doc.spec.layout(for: kind) {
-            SpecContentView(layout: layout, context: entry.context)
+            FittedContent(layout: layout, family: kind, context: entry.context)
+                .environment(\.isFlattened, renderingMode != .fullColor)
                 .widgetAppearance(doc.spec.appearance)
                 .environment(\.specActionButton, SpecActionButtonMaker { action, label in
                     AnyView(Button(intent: WidgetActionIntent(widgetID: entry.instanceID ?? doc.id, action: action)) { label }.buttonStyle(.plain))
@@ -337,6 +339,7 @@ struct SpecWidgetView: View {
                 Text(doc.spec.name).font(.caption.weight(.semibold)).lineLimit(1)
                 Text("Can't be drawn right now. Click to see why.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
+            .padding(WidgetFamilyKind.margin)
             .widgetURL(URL(string: "w1dget://widget/\((entry.instanceID ?? doc.id).uuidString)"))
             .containerBackground(.fill.tertiary, for: .widget)
         } else {
@@ -348,6 +351,7 @@ struct SpecWidgetView: View {
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
             }
+            .padding(WidgetFamilyKind.margin)
             .widgetURL(URL(string: "w1dget://home"))
             .containerBackground(.fill.tertiary, for: .widget)
         }
@@ -385,6 +389,8 @@ struct W1dgetWidget: Widget {
         .configurationDisplayName("W1dget")
         .description("Any widget you made or added in W1dget.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        // FittedContent keeps the margin, so it is the same here and in the app.
+        .contentMarginsDisabled()
     }
 }
 
@@ -398,6 +404,8 @@ struct W1dgetLiveWidget: Widget {
         .configurationDisplayName("W1dget Live")
         .description("For your widgets that update every few seconds.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        // FittedContent keeps the margin, so it is the same here and in the app.
+        .contentMarginsDisabled()
     }
 }
 

@@ -6,8 +6,8 @@ import W1dgetKit
 /// track, a medium one two, a large one two by two rows. Order is kept; a gap a widget doesn't
 /// fit in is used by the next one that does.
 struct WidgetGrid: SwiftUI.Layout {
-    static let track: CGFloat = 170
-    static let gap: CGFloat = 24
+    static let track: CGFloat = 164
+    static let gap: CGFloat = 16
     /// Room under each widget for its caption, and the space to the next row.
     static let caption: CGFloat = 30
     private static let rowPitch = track + caption + 22
@@ -119,7 +119,7 @@ struct WidgetTile<Caption: View>: View {
             VStack(spacing: 9) {
                 PictureView(shown: shown, family: family, scale: scale)
                 // A dark widget on the dark page still needs an edge.
-                .overlay { RoundedRectangle(cornerRadius: 22 * scale, style: .continuous).strokeBorder(.primary.opacity(0.09)) }
+                .overlay { RoundedRectangle(cornerRadius: WidgetFamilyKind.cornerRadius * scale, style: .continuous).strokeBorder(.primary.opacity(0.09)) }
                 .shadow(color: .black.opacity(hovered ? 0.22 : 0.1), radius: hovered ? 14 : 5, y: hovered ? 6 : 2)
                 .offset(y: hovered ? -2 : 0)
                 .animation(.easeOut(duration: 0.15), value: hovered)
